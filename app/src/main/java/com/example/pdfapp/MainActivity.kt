@@ -121,7 +121,7 @@ fun HomeScreen(
             color = MaterialTheme.colorScheme.primary
         )
         Text(
-            text = "Bienvenue dans ta première app PDF !",
+            text = "Bienvenue",
             fontSize = 16.sp,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(top = 8.dp)
