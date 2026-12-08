@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "PdfApp2026"
+rootProject.name = "PdfApp"
 include(":app")
