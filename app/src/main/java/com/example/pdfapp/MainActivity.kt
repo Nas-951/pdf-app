@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,9 +19,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,6 +71,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppRoot(viewModel: PdfViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
+    val recents by viewModel.recents.collectAsState()
     val context = LocalContext.current
 
     val launcher = rememberLauncherForActivityResult(
@@ -88,6 +93,7 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         HomeScreen(
             isLoading = state.isLoading,
             error = state.error,
+            recents = recents,
             onOpenPdf = {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -98,7 +104,9 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
                     )
                 }
                 launcher.launch(intent)
-            }
+            },
+            onResumeRecent = viewModel::resumeRecent,
+            onRemoveRecent = viewModel::removeRecent
         )
     } else {
         PdfViewerScreen(
@@ -114,37 +122,110 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
 fun HomeScreen(
     isLoading: Boolean,
     error: String?,
-    onOpenPdf: () -> Unit
+    recents: List<RecentPdf>,
+    onOpenPdf: () -> Unit,
+    onResumeRecent: (RecentPdf) -> Unit,
+    onRemoveRecent: (RecentPdf) -> Unit
 ) {
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .padding(horizontal = 20.dp)
     ) {
-        Text(
-            text = "PDF App",
-            fontSize = 34.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(Modifier.height(32.dp))
-        if (isLoading) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-        } else {
-            Button(
-                onClick = onOpenPdf,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.tertiary
-                )
+        item {
+            Spacer(Modifier.height(40.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Ouvrir un PDF", fontSize = 18.sp)
+                Text(
+                    text = "PDF App",
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(24.dp))
+                if (isLoading) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                } else {
+                    Button(
+                        onClick = onOpenPdf,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiary
+                        )
+                    ) {
+                        Text("Ouvrir un PDF", fontSize = 18.sp)
+                    }
+                }
+                error?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.height(32.dp))
             }
         }
-        error?.let {
-            Spacer(Modifier.height(16.dp))
-            Text(it, color = MaterialTheme.colorScheme.error)
+
+        if (recents.isNotEmpty()) {
+            item {
+                Text(
+                    text = "PDF récents",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
+            items(recents, key = { it.uri }) { recent ->
+                RecentItemRow(
+                    recent = recent,
+                    onClick = { onResumeRecent(recent) },
+                    onRemove = { onRemoveRecent(recent) }
+                )
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)
+                )
+            }
+        }
+
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+fun RecentItemRow(
+    recent: RecentPdf,
+    onClick: () -> Unit,
+    onRemove: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = recent.fileName,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Page ${recent.lastPage + 1} / ${recent.totalPages}",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+            )
+        }
+        TextButton(onClick = onRemove) {
+            Text(
+                text = "×",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.tertiary
+            )
         }
     }
 }
