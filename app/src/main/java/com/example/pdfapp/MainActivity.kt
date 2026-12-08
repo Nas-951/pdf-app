@@ -2,6 +2,7 @@ package com.example.pdfapp
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -292,7 +295,7 @@ fun PdfViewerScreen(
             )
 
             Text(
-                text = "Glissez vers le haut = page suivante  •  vers le bas = page précédente  •  2 doigts = zoom",
+                text = "Glissez haut/bas = changer de page  •  2 doigts = zoom  •  double-tap = zoom rapide",
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
@@ -304,6 +307,19 @@ fun PdfViewerScreen(
     }
 }
 
+private fun computeFitSize(bitmap: Bitmap?, containerSize: IntSize): Pair<Float, Float> {
+    val cw = containerSize.width.toFloat()
+    val ch = containerSize.height.toFloat()
+    if (bitmap == null || bitmap.width == 0 || bitmap.height == 0) return cw to ch
+    val imgRatio = bitmap.width.toFloat() / bitmap.height.toFloat()
+    val containerRatio = cw / ch
+    return if (containerRatio > imgRatio) {
+        (ch * imgRatio) to ch
+    } else {
+        cw to (cw / imgRatio)
+    }
+}
+
 @Composable
 fun ZoomablePdfPage(
     state: PdfUiState,
@@ -312,77 +328,115 @@ fun ZoomablePdfPage(
     modifier: Modifier = Modifier
 ) {
     var scale by remember(state.currentPage) { mutableFloatStateOf(1f) }
-    var offset by remember(state.currentPage) { mutableStateOf(Offset.Zero) }
+    var translation by remember(state.currentPage) { mutableStateOf(Offset.Zero) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
-            .pointerInput(state.currentPage, state.totalPages) {
+            // 1) Gestion du DOUBLE-TAP (zoom rapide 2.5x / reset)
+            .pointerInput(state.currentPage, state.bitmap) {
+                detectTapGestures(
+                    onDoubleTap = { tapPos ->
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        if (scale > 1.05f) {
+                            // Reset à 1x
+                            scale = 1f
+                            translation = Offset.Zero
+                        } else {
+                            // Zoom à 2.5x, ancré au point tapé
+                            val targetScale = 2.5f
+                            val ratio = targetScale / scale
+                            var newTranslation = Offset(
+                                x = translation.x * ratio + (tapPos.x - cx) * (1f - ratio),
+                                y = translation.y * ratio + (tapPos.y - cy) * (1f - ratio)
+                            )
+                            // Clamp
+                            val (fitW, fitH) = computeFitSize(state.bitmap, size)
+                            val maxX = ((fitW * targetScale - size.width) / 2f).coerceAtLeast(0f)
+                            val maxY = ((fitH * targetScale - size.height) / 2f).coerceAtLeast(0f)
+                            newTranslation = Offset(
+                                x = newTranslation.x.coerceIn(-maxX, maxX),
+                                y = newTranslation.y.coerceIn(-maxY, maxY)
+                            )
+                            translation = newTranslation
+                            scale = targetScale
+                        }
+                    }
+                )
+            }
+            // 2) Gestion du ZOOM / PAN / CHANGEMENT DE PAGE
+            .pointerInput(state.currentPage, state.totalPages, state.bitmap) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
-                    var pointerCount = 1
                     var maxPointers = 1
                     var totalDragY = 0f
 
                     do {
                         val event = awaitPointerEvent()
-                        pointerCount = event.changes.count { it.pressed }
+                        val pointerCount = event.changes.count { it.pressed }
                         maxPointers = maxOf(maxPointers, pointerCount)
 
                         if (pointerCount > 1) {
-                            // --- LOGIQUE DU ZOOM ---
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-                            val newScale = (scale * zoomChange).coerceIn(1f, 8f)
-                            
-                            if (newScale != scale) {
-                                val centroid = event.calculateCentroid(useCurrent = true)
-                                val actualZoom = newScale / scale
-                                val centerX = size.width / 2f
-                                val centerY = size.height / 2f
-                                
-                                // Mathématique pour que le zoom se fasse sous les doigts
-                                offset = Offset(
-                                    x = (offset.x + centroid.x - centerX) * actualZoom - (centroid.x - centerX) + panChange.x,
-                                    y = (offset.y + centroid.y - centerY) * actualZoom - (centroid.y - centerY) + panChange.y
+                            // ===== PINCH (zoom à 2 doigts) =====
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = true)
+
+                            val newScale = (scale * zoom).coerceIn(1f, 8f)
+                            val ratio = newScale / scale
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+
+                            // Formule ancrée CORRIGÉE
+                            var newTranslation = Offset(
+                                x = translation.x * ratio +
+                                        (centroid.x - cx) * (1f - ratio) +
+                                        pan.x * ratio,
+                                y = translation.y * ratio +
+                                        (centroid.y - cy) * (1f - ratio) +
+                                        pan.y * ratio
+                            )
+
+                            // Clamp avec la vraie zone d'affichage
+                            if (newScale > 1f) {
+                                val (fitW, fitH) = computeFitSize(state.bitmap, size)
+                                val maxX = ((fitW * newScale - size.width) / 2f).coerceAtLeast(0f)
+                                val maxY = ((fitH * newScale - size.height) / 2f).coerceAtLeast(0f)
+                                newTranslation = Offset(
+                                    x = newTranslation.x.coerceIn(-maxX, maxX),
+                                    y = newTranslation.y.coerceIn(-maxY, maxY)
                                 )
-                                scale = newScale
                             } else {
-                                offset += panChange
+                                newTranslation = Offset.Zero
                             }
-                            
-                            // Empêche de sortir de l'image quand on est zoomé
-                            if (scale > 1f) {
-                                val maxX = (scale - 1) * size.width / 2f
-                                val maxY = (scale - 1) * size.height / 2f
-                                offset = Offset(
-                                    x = offset.x.coerceIn(-maxX, maxX),
-                                    y = offset.y.coerceIn(-maxY, maxY)
-                                )
-                            } else {
-                                offset = Offset.Zero
-                            }
+
+                            translation = newTranslation
+                            scale = newScale
                             event.changes.forEach { it.consume() }
                         } else if (event.changes.isNotEmpty()) {
-                            // --- LOGIQUE DU DÉPLACEMENT A 1 DOIGT ---
+                            // ===== 1 DOIGT =====
                             val drag = event.changes[0].positionChange()
                             if (scale > 1.05f) {
-                                offset += drag
-                                val maxX = (scale - 1) * size.width / 2f
-                                val maxY = (scale - 1) * size.height / 2f
-                                offset = Offset(
-                                    x = offset.x.coerceIn(-maxX, maxX),
-                                    y = offset.y.coerceIn(-maxY, maxY)
+                                // Pan (déplacement quand zoomé)
+                                var newTranslation = translation + drag
+                                val (fitW, fitH) = computeFitSize(state.bitmap, size)
+                                val maxX = ((fitW * scale - size.width) / 2f).coerceAtLeast(0f)
+                                val maxY = ((fitH * scale - size.height) / 2f).coerceAtLeast(0f)
+                                newTranslation = Offset(
+                                    x = newTranslation.x.coerceIn(-maxX, maxX),
+                                    y = newTranslation.y.coerceIn(-maxY, maxY)
                                 )
+                                translation = newTranslation
                                 event.changes.forEach { it.consume() }
                             } else {
+                                // Accumule pour changement de page
                                 totalDragY += drag.y
                             }
                         }
                     } while (event.changes.any { it.pressed })
 
-                    // Détection du glissé pour changer de page (uniquement si non zoomé)
                     if (maxPointers == 1 && scale <= 1.05f) {
                         when {
                             totalDragY < -120f -> onNext()
@@ -402,8 +456,8 @@ fun ZoomablePdfPage(
                     .graphicsLayer(
                         scaleX = scale,
                         scaleY = scale,
-                        translationX = offset.x,
-                        translationY = offset.y
+                        translationX = translation.x,
+                        translationY = translation.y
                     ),
                 contentScale = ContentScale.Fit
             )
