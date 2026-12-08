@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
@@ -330,27 +331,58 @@ fun ZoomablePdfPage(
                         maxPointers = maxOf(maxPointers, pointerCount)
 
                         if (pointerCount > 1) {
+                            // --- LOGIQUE DU ZOOM ---
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
-                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
-                            scale = newScale
-                            if (newScale > 1f) {
-                                offset = offset + panChange
+                            val newScale = (scale * zoomChange).coerceIn(1f, 8f)
+                            
+                            if (newScale != scale) {
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                val actualZoom = newScale / scale
+                                val centerX = size.width / 2f
+                                val centerY = size.height / 2f
+                                
+                                // Mathématique pour que le zoom se fasse sous les doigts
+                                offset = Offset(
+                                    x = (offset.x + centroid.x - centerX) * actualZoom - (centroid.x - centerX) + panChange.x,
+                                    y = (offset.y + centroid.y - centerY) * actualZoom - (centroid.y - centerY) + panChange.y
+                                )
+                                scale = newScale
+                            } else {
+                                offset += panChange
+                            }
+                            
+                            // Empêche de sortir de l'image quand on est zoomé
+                            if (scale > 1f) {
+                                val maxX = (scale - 1) * size.width / 2f
+                                val maxY = (scale - 1) * size.height / 2f
+                                offset = Offset(
+                                    x = offset.x.coerceIn(-maxX, maxX),
+                                    y = offset.y.coerceIn(-maxY, maxY)
+                                )
                             } else {
                                 offset = Offset.Zero
                             }
                             event.changes.forEach { it.consume() }
                         } else if (event.changes.isNotEmpty()) {
-                            val dragY = event.changes[0].positionChange().y
+                            // --- LOGIQUE DU DÉPLACEMENT A 1 DOIGT ---
+                            val drag = event.changes[0].positionChange()
                             if (scale > 1.05f) {
-                                offset = offset + Offset(0f, dragY)
+                                offset += drag
+                                val maxX = (scale - 1) * size.width / 2f
+                                val maxY = (scale - 1) * size.height / 2f
+                                offset = Offset(
+                                    x = offset.x.coerceIn(-maxX, maxX),
+                                    y = offset.y.coerceIn(-maxY, maxY)
+                                )
                                 event.changes.forEach { it.consume() }
                             } else {
-                                totalDragY += dragY
+                                totalDragY += drag.y
                             }
                         }
                     } while (event.changes.any { it.pressed })
 
+                    // Détection du glissé pour changer de page (uniquement si non zoomé)
                     if (maxPointers == 1 && scale <= 1.05f) {
                         when {
                             totalDragY < -120f -> onNext()
