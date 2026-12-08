@@ -33,11 +33,24 @@ class PdfRendererHelper(private val context: Context) {
                 if (index < 0 || index >= r.pageCount) return@withContext null
                 val page = r.openPage(index)
                 val ratio = page.height.toFloat() / page.width.toFloat()
-                val bitmap = Bitmap.createBitmap(
-                    targetWidth,
-                    (targetWidth * ratio).toInt(),
-                    Bitmap.Config.ARGB_8888
-                )
+                
+                // Création du bitmap avec protection contre l'OutOfMemory
+                val bitmap = try {
+                    Bitmap.createBitmap(
+                        targetWidth,
+                        (targetWidth * ratio).toInt(),
+                        Bitmap.Config.ARGB_8888
+                    )
+                } catch (e: OutOfMemoryError) {
+                    // Si la mémoire est insuffisante, on réduit à 1080px de large
+                    val fallbackWidth = 1080
+                    Bitmap.createBitmap(
+                        fallbackWidth,
+                        (fallbackWidth * ratio).toInt(),
+                        Bitmap.Config.ARGB_8888
+                    )
+                }
+                
                 page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 page.close()
                 bitmap
