@@ -38,6 +38,11 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         _recents.value = recentStore.getAll()
     }
 
+    private fun getTargetWidth(): Int {
+        val width = getApplication<Application>().resources.displayMetrics.widthPixels
+        return (width * 2).coerceAtLeast(1080) // 2x la largeur de l'écran pour la netteté
+    }
+
     fun loadPdf(uri: Uri, startPage: Int = 0) {
         viewModelScope.launch {
             _uiState.value = PdfUiState(isLoading = true)
@@ -49,7 +54,9 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             }
             val total = renderer.pageCount
             val page = startPage.coerceIn(0, (total - 1).coerceAtLeast(0))
-            val bmp = renderer.renderPage(page, 1080)
+            
+            // Utilisation de la haute résolution
+            val bmp = renderer.renderPage(page, getTargetWidth())
 
             val uriStr = uri.toString()
             recentStore.addOrUpdate(
@@ -89,7 +96,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         if (index < 0 || index >= state.totalPages) return
         viewModelScope.launch {
             _uiState.value = state.copy(isLoading = true)
-            val bmp = renderer.renderPage(index, 1080)
+            
+            // Utilisation de la haute résolution
+            val bmp = renderer.renderPage(index, getTargetWidth())
+            
             _uiState.value = state.copy(
                 isLoading = false,
                 currentPage = index,
