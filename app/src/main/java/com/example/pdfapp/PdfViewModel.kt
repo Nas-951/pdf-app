@@ -16,16 +16,29 @@ data class PdfUiState(
     val fileName: String? = null,
     val currentPage: Int = 0,
     val totalPages: Int = 0,
-    val bitmap: Bitmap? = null
+    val bitmap: Bitmap? = null,
+    val currentUri: String? = null
 )
 
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val renderer = PdfRendererHelper(app)
+    private val recentStore = RecentPdfStore(app)
 
     private val _uiState = MutableStateFlow(PdfUiState())
     val uiState = _uiState.asStateFlow()
 
-    fun loadPdf(uri: Uri) {
+    private val _recents = MutableStateFlow<List<RecentPdf>>(emptyList())
+    val recents = _recents.asStateFlow()
+
+    init {
+        refreshRecents()
+    }
+
+    fun refreshRecents() {
+        _recents.value = recentStore.getAll()
+    }
+
+    fun loadPdf(uri: Uri, startPage: Int = 0) {
         viewModelScope.launch {
             _uiState.value = PdfUiState(isLoading = true)
             val name = getFileName(uri)
@@ -35,15 +48,40 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val total = renderer.pageCount
-            val bmp = renderer.renderPage(0, 1080)
+            val page = startPage.coerceIn(0, (total - 1).coerceAtLeast(0))
+            val bmp = renderer.renderPage(page, 1080)
+
+            val uriStr = uri.toString()
+            recentStore.addOrUpdate(
+                RecentPdf(
+                    uri = uriStr,
+                    fileName = name,
+                    lastPage = page,
+                    totalPages = total,
+                    lastOpened = System.currentTimeMillis()
+                )
+            )
+            refreshRecents()
+
             _uiState.value = PdfUiState(
                 isLoading = false,
                 fileName = name,
-                currentPage = 0,
+                currentPage = page,
                 totalPages = total,
-                bitmap = bmp
+                bitmap = bmp,
+                currentUri = uriStr
             )
         }
+    }
+
+    fun resumeRecent(recent: RecentPdf) {
+        val uri = Uri.parse(recent.uri)
+        loadPdf(uri, recent.lastPage)
+    }
+
+    fun removeRecent(recent: RecentPdf) {
+        recentStore.remove(recent.uri)
+        refreshRecents()
     }
 
     fun goToPage(index: Int) {
@@ -57,6 +95,8 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 currentPage = index,
                 bitmap = bmp
             )
+            state.currentUri?.let { recentStore.updateProgress(it, index) }
+            refreshRecents()
         }
     }
 
@@ -66,6 +106,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     fun reset() {
         renderer.close()
         _uiState.value = PdfUiState()
+        refreshRecents()
     }
 
     private fun getFileName(uri: Uri): String {
