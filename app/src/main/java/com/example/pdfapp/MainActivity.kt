@@ -9,7 +9,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,16 +22,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,9 +50,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -130,6 +139,7 @@ fun HomeScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .padding(horizontal = 20.dp)
     ) {
         item {
@@ -230,6 +240,7 @@ fun RecentItemRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfViewerScreen(
     state: PdfUiState,
@@ -237,47 +248,57 @@ fun PdfViewerScreen(
     onNext: () -> Unit,
     onClose: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(onClick = onClose) { Text("Fermer") }
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = state.fileName ?: "",
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(2f)
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = state.fileName ?: "",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                navigationIcon = {
+                    TextButton(onClick = onClose) {
+                        Text("Fermer", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                },
+                actions = {
+                    Text(
+                        text = "${state.currentPage + 1} / ${state.totalPages}",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(end = 16.dp)
+                    )
+                }
             )
-            Spacer(Modifier.weight(1f))
-            Text("${state.currentPage + 1} / ${state.totalPages}")
         }
-
-        ZoomablePdfPage(
-            state = state,
+    ) { innerPadding ->
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly
+                .fillMaxSize()
+                .padding(innerPadding)
         ) {
-            Button(
-                onClick = onPrev,
-                enabled = state.currentPage > 0 && !state.isLoading
-            ) { Text("Précédent") }
-            Button(
-                onClick = onNext,
-                enabled = state.currentPage < state.totalPages - 1 && !state.isLoading
-            ) { Text("Suivant") }
+            ZoomablePdfPage(
+                state = state,
+                onPrev = onPrev,
+                onNext = onNext,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+
+            Text(
+                text = "Glissez vers le haut = page suivante  •  vers le bas = page précédente  •  2 doigts = zoom",
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
     }
 }
@@ -285,6 +306,8 @@ fun PdfViewerScreen(
 @Composable
 fun ZoomablePdfPage(
     state: PdfUiState,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var scale by remember(state.currentPage) { mutableFloatStateOf(1f) }
@@ -292,8 +315,50 @@ fun ZoomablePdfPage(
 
     Box(
         modifier = modifier
-            .padding(8.dp)
-            .clipToBounds(),
+            .fillMaxSize()
+            .clipToBounds()
+            .pointerInput(state.currentPage, state.totalPages) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var pointerCount = 1
+                    var maxPointers = 1
+                    var totalDragY = 0f
+
+                    do {
+                        val event = awaitPointerEvent()
+                        pointerCount = event.changes.count { it.pressed }
+                        maxPointers = maxOf(maxPointers, pointerCount)
+
+                        if (pointerCount > 1) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                            scale = newScale
+                            if (newScale > 1f) {
+                                offset = offset + panChange
+                            } else {
+                                offset = Offset.Zero
+                            }
+                            event.changes.forEach { it.consume() }
+                        } else if (event.changes.isNotEmpty()) {
+                            val dragY = event.changes[0].positionChange().y
+                            if (scale > 1.05f) {
+                                offset = offset + Offset(0f, dragY)
+                                event.changes.forEach { it.consume() }
+                            } else {
+                                totalDragY += dragY
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+
+                    if (maxPointers == 1 && scale <= 1.05f) {
+                        when {
+                            totalDragY < -120f -> onNext()
+                            totalDragY > 120f -> onPrev()
+                        }
+                    }
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         state.bitmap?.let { bmp ->
@@ -307,13 +372,7 @@ fun ZoomablePdfPage(
                         scaleY = scale,
                         translationX = offset.x,
                         translationY = offset.y
-                    )
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 5f)
-                            offset = if (scale > 1f) offset + pan else Offset.Zero
-                        }
-                    },
+                    ),
                 contentScale = ContentScale.Fit
             )
         }
