@@ -44,7 +44,7 @@ fun HomeScreen() {
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "PDF App 2026",
+            text = "PDF App",
             fontSize = 34.sp,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.primary
