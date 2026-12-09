@@ -23,7 +23,8 @@ data class PdfUiState(
     val isSearching: Boolean = false,
     val searchResults: List<SearchResult> = emptyList(),
     val lastSearchQuery: String = "",
-    val pageCache: Map<Int, Bitmap> = emptyMap()
+    val pageCache: Map<Int, Bitmap> = emptyMap(),
+    val hqPageCache: Map<Int, Bitmap> = emptyMap()
 )
 
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
@@ -33,7 +34,14 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val searchHelper = PdfSearchHelper(app)
     private val renderMutex = Mutex()
     private val pageLoading = ConcurrentHashMap<Int, Boolean>()
+    private val hqLoading = ConcurrentHashMap<Int, Boolean>()
     private var currentBaseWidth: Int = 1080
+    private var currentHqWidth: Int = 2160
+
+    companion object {
+        private const val MAX_PAGE_CACHE = 10
+        private const val MAX_HQ_CACHE = 2
+    }
 
     private val _uiState = MutableStateFlow(PdfUiState())
     val uiState = _uiState.asStateFlow()
@@ -96,7 +104,12 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun getBaseWidth(): Int {
         val w = getApplication<Application>().resources.displayMetrics.widthPixels
-        return (w * 1.8f).toInt().coerceIn(1000, 2000)
+        return w.coerceIn(900, 1500)
+    }
+
+    private fun getHqWidth(): Int {
+        val w = getApplication<Application>().resources.displayMetrics.widthPixels
+        return (w * 2.0f).toInt().coerceIn(1800, 2600)
     }
 
     fun loadPdf(uri: Uri, startPage: Int = 0) {
@@ -112,6 +125,9 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 val total = renderer.pageCount
                 val page = startPage.coerceIn(0, (total - 1).coerceAtLeast(0))
                 currentBaseWidth = getBaseWidth()
+                currentHqWidth = getHqWidth()
+                pageLoading.clear()
+                hqLoading.clear()
 
                 val uriStr = uri.toString()
                 recentStore.addOrUpdate(
@@ -150,11 +166,43 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 val bmp = renderer.renderPage(index, currentBaseWidth)
                 if (bmp != null) {
                     val newCache = _uiState.value.pageCache.toMutableMap()
+                    if (newCache.size >= MAX_PAGE_CACHE) {
+                        val toRemove = newCache.keys.firstOrNull {
+                            it != _uiState.value.currentPage
+                        }
+                        if (toRemove != null) newCache.remove(toRemove)
+                    }
                     newCache[index] = bmp
                     _uiState.value = _uiState.value.copy(pageCache = newCache)
                 }
             } finally {
                 pageLoading.remove(index)
+            }
+        }
+    }
+
+    fun requestHighQuality(pageIndex: Int) {
+        val state = _uiState.value
+        if (state.currentUri == null) return
+        if (pageIndex < 0 || pageIndex >= state.totalPages) return
+        if (state.hqPageCache.containsKey(pageIndex)) return
+        if (hqLoading.containsKey(pageIndex)) return
+
+        hqLoading[pageIndex] = true
+        viewModelScope.launch {
+            try {
+                val bmp = renderer.renderPage(pageIndex, currentHqWidth)
+                if (bmp != null) {
+                    val newCache = _uiState.value.hqPageCache.toMutableMap()
+                    if (newCache.size >= MAX_HQ_CACHE) {
+                        val oldest = newCache.keys.firstOrNull { it != pageIndex }
+                        if (oldest != null) newCache.remove(oldest)
+                    }
+                    newCache[pageIndex] = bmp
+                    _uiState.value = _uiState.value.copy(hqPageCache = newCache)
+                }
+            } finally {
+                hqLoading.remove(pageIndex)
             }
         }
     }
@@ -188,6 +236,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 _uiState.value = PdfUiState()
                 _bookmarks.value = emptyList()
                 pageLoading.clear()
+                hqLoading.clear()
                 refreshRecents()
             }
         }
