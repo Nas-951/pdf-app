@@ -45,9 +45,9 @@ class PdfiumRendererHelper(private val context: Context) {
                 startY,
                 drawSizeX,
                 drawSizeY,
-                true // renderAnnot
+                true
             )
-            pdfiumCore.closePage(doc, pageIndex)
+            // Pas d'appel à closePage : renderPageBitmap gère la fermeture
             true
         } catch (e: Exception) {
             false
