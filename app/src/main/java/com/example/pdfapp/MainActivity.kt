@@ -51,6 +51,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,7 +63,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -302,12 +302,14 @@ fun PdfViewerScreen(
 
     var scale by remember { mutableFloatStateOf(1f) }
     var translation by remember { mutableStateOf(Offset.Zero) }
-    val isZoomed = scale > 1.05f
+
+    // ✅ derivedStateOf pour éviter les recompositions inutiles
+    val isZoomed by remember { derivedStateOf { scale > 1.05f } }
 
     val currentPageState = rememberUpdatedState(state.currentPage)
     val totalPagesState = rememberUpdatedState(state.totalPages)
 
-    // Debounce : demande la HD de la page courante après arrêt du zoom
+    // Debounce HD
     LaunchedEffect(state.currentPage, scale) {
         if (scale > 1.05f) {
             delay(200)
@@ -315,17 +317,10 @@ fun PdfViewerScreen(
         }
     }
 
-    // Reset translation quand on quitte le mode zoom
+    // Reset translation quand on quitte le zoom
     LaunchedEffect(isZoomed) {
         if (!isZoomed) {
             translation = Offset.Zero
-        }
-    }
-
-    // Reset translation Y quand on change de page en zoom
-    LaunchedEffect(state.currentPage) {
-        if (scale > 1.05f) {
-            translation = Offset(translation.x, 0f)
         }
     }
 
@@ -453,7 +448,7 @@ fun PdfViewerScreen(
                                 maxPointers = maxOf(maxPointers, pointerCount)
 
                                 if (pointerCount > 1) {
-                                    // ZOOM (2+ doigts)
+                                    // ZOOM
                                     val zoom = event.calculateZoom()
                                     val pan = event.calculatePan()
                                     val centroid = event.calculateCentroid(useCurrent = true)
@@ -482,7 +477,7 @@ fun PdfViewerScreen(
                                     translation = newTranslation
                                     event.changes.forEach { it.consume() }
                                 } else if (pointerCount == 1 && scale > 1.05f) {
-                                    // PAN en Mode 2 (zoomé)
+                                    // PAN (mode zoomé)
                                     val drag = event.changes[0].positionChange()
                                     totalDrag += drag
 
@@ -505,11 +500,9 @@ fun PdfViewerScreen(
 
                                     event.changes.forEach { it.consume() }
                                 }
-                                // Mode 1 (non zoomé) 1 doigt : on ne consomme pas,
-                                // LazyColumn scrolle tout seul
                             } while (event.changes.any { it.pressed })
 
-                            // Fin du geste : vérifier si on doit changer de page (Mode 2)
+                            // Changement de page si tiré au bord
                             if (scale > 1.05f) {
                                 val cur = currentPageState.value
                                 val total = totalPagesState.value
@@ -552,7 +545,7 @@ fun PdfViewerScreen(
                                 }
                             }
 
-                            // Applique le changement de page s'il y en a un
+                            // Appliquer le changement de page
                             pendingPage?.let { target ->
                                 translation = Offset.Zero
                                 onJumpToPage(target)
@@ -564,16 +557,11 @@ fun PdfViewerScreen(
                         }
                     }
             ) {
-                // LazyColumn toujours composé, caché quand zoomé
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (isZoomed) 0f else 1f)
-                ) {
+                // ✅ LazyColumn DÉMONTÉ quand zoomé (plus de calcul de layout inutile)
+                if (!isZoomed) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        userScrollEnabled = !isZoomed,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         items(state.totalPages) { pageIndex ->
@@ -584,10 +572,8 @@ fun PdfViewerScreen(
                             )
                         }
                     }
-                }
-
-                // Page focus en Mode 2 (zoomée)
-                if (isZoomed) {
+                } else {
+                    // Mode focus : une seule page, très fluide
                     val pageBitmap = state.hqPageCache[state.currentPage]
                         ?: state.pageCache[state.currentPage]
                     Box(
@@ -619,52 +605,21 @@ fun PdfViewerScreen(
                     }
                 }
 
-                if (isZoomed) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(12.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-                        shape = MaterialTheme.shapes.small
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${(scale * 100).toInt()}%",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Réinitialiser",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                modifier = Modifier.clickable {
-                                    scale = 1f
-                                    translation = Offset.Zero
-                                }
-                            )
+                // ✅ Badge isolé
+                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                    ZoomBadge(
+                        scale = scale,
+                        isVisible = isZoomed,
+                        onReset = {
+                            scale = 1f
+                            translation = Offset.Zero
                         }
-                    }
+                    )
                 }
             }
 
-            Text(
-                text = if (isZoomed) {
-                    "1 doigt = déplacer (au bord = page)  •  2 doigts = zoomer"
-                } else {
-                    "1 doigt = défiler  •  2 doigts ou double-tap = zoomer"
-                },
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            )
+            // ✅ Texte d'aide isolé
+            HelpText(isZoomed = isZoomed)
         }
     }
 
@@ -838,6 +793,57 @@ fun PdfViewerScreen(
             }
         )
     }
+}
+
+@Composable
+private fun ZoomBadge(
+    scale: Float,
+    isVisible: Boolean,
+    onReset: () -> Unit
+) {
+    if (!isVisible) return
+    Surface(
+        modifier = Modifier
+            .padding(12.dp)
+            .clickable(onClick = onReset),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+        shape = MaterialTheme.shapes.small
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${(scale * 100).toInt()}%",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Réinitialiser",
+                color = Color.White,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun HelpText(isZoomed: Boolean) {
+    Text(
+        text = if (isZoomed) {
+            "1 doigt = déplacer (au bord = page)  •  2 doigts = zoomer"
+        } else {
+            "1 doigt = défiler  •  2 doigts ou double-tap = zoomer"
+        },
+        fontSize = 11.sp,
+        textAlign = TextAlign.Center,
+        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    )
 }
 
 @Composable
