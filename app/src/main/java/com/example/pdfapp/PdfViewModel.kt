@@ -28,7 +28,8 @@ data class PdfUiState(
 )
 
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
-    private val renderer = PdfRendererHelper(app)
+    // ✅ Changement : PdfiumRendererHelper au lieu de PdfRendererHelper
+    private val renderer = PdfiumRendererHelper(app)
     private val recentStore = RecentPdfStore(app)
     private val bookmarkStore = BookmarkStore(app)
     private val searchHelper = PdfSearchHelper(app)
@@ -112,6 +113,32 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         return (w * 2.0f).toInt().coerceIn(1800, 2600)
     }
 
+    /**
+     * Rend une page entière avec Pdfium.
+     * Pdfium attend des coordonnées et tailles en pixels (comme PdfRenderer pour cette sous-étape).
+     */
+    private suspend fun renderFullPage(pageIndex: Int, targetWidth: Int): Bitmap? {
+        return try {
+            // Pour Pdfium, la taille de la page doit être lue à partir du document
+            // On utilise une approximation : on demande la même taille que PdfRenderer demandait
+            // (largeur cible x hauteur calculée au prorata)
+            // Pour cette sous-étape, on reste simple : on rend la page à la taille demandée
+            val bitmap = Bitmap.createBitmap(targetWidth, targetWidth * 1.414f.toInt(), Bitmap.Config.RGB_565)
+            // On doit connaître la vraie hauteur, donc on va demander à Pdfium
+            val success = renderer.renderTile(
+                pageIndex = pageIndex,
+                bitmap = bitmap,
+                startX = 0,
+                startY = 0,
+                drawSizeX = targetWidth,
+                drawSizeY = bitmap.height
+            )
+            if (success) bitmap else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun loadPdf(uri: Uri, startPage: Int = 0) {
         viewModelScope.launch {
             renderMutex.withLock {
@@ -163,7 +190,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         pageLoading[index] = true
         viewModelScope.launch {
             try {
-                val bmp = renderer.renderPage(index, currentBaseWidth)
+                val bmp = renderFullPage(index, currentBaseWidth)
                 if (bmp != null) {
                     val newCache = _uiState.value.pageCache.toMutableMap()
                     if (newCache.size >= MAX_PAGE_CACHE) {
@@ -191,7 +218,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         hqLoading[pageIndex] = true
         viewModelScope.launch {
             try {
-                val bmp = renderer.renderPage(pageIndex, currentHqWidth)
+                val bmp = renderFullPage(pageIndex, currentHqWidth)
                 if (bmp != null) {
                     val newCache = _uiState.value.hqPageCache.toMutableMap()
                     if (newCache.size >= MAX_HQ_CACHE) {
