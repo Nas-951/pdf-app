@@ -20,13 +20,17 @@ data class PdfUiState(
     val totalPages: Int = 0,
     val bitmap: Bitmap? = null,
     val currentUri: String? = null,
-    val renderedWidth: Int = 0
+    val renderedWidth: Int = 0,
+    val isSearching: Boolean = false,
+    val searchResults: List<SearchResult> = emptyList(),
+    val lastSearchQuery: String = ""
 )
 
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val renderer = PdfRendererHelper(app)
     private val recentStore = RecentPdfStore(app)
     private val bookmarkStore = BookmarkStore(app)
+    private val searchHelper = PdfSearchHelper(app)
     private val renderMutex = Mutex()
 
     private val _uiState = MutableStateFlow(PdfUiState())
@@ -60,6 +64,32 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         val page = _uiState.value.currentPage
         bookmarkStore.toggleBookmark(uri, page)
         refreshBookmarks()
+    }
+
+    fun searchInCurrentPdf(query: String) {
+        val uriStr = _uiState.value.currentUri ?: return
+        if (query.isBlank()) return
+
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isSearching = true,
+                searchResults = emptyList(),
+                lastSearchQuery = query
+            )
+            val results = searchHelper.searchInPdf(Uri.parse(uriStr), query)
+            _uiState.value = _uiState.value.copy(
+                isSearching = false,
+                searchResults = results
+            )
+        }
+    }
+
+    fun clearSearch() {
+        _uiState.value = _uiState.value.copy(
+            searchResults = emptyList(),
+            lastSearchQuery = "",
+            isSearching = false
+        )
     }
 
     private fun getBaseWidth(): Int {
