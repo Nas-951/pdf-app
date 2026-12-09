@@ -34,6 +34,7 @@ android {
 }
 
 dependencies {
+    // Compose
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -42,5 +43,10 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+
+    // PDFBox pour la recherche de texte
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+
+    // Pdfium pour le rendu par tuiles
+    implementation("io.github.oothp:pdfium-android:1.9.5-beta01")
 }
