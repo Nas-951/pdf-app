@@ -56,11 +56,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -302,7 +304,10 @@ fun PdfViewerScreen(
     var translation by remember { mutableStateOf(Offset.Zero) }
     val isZoomed = scale > 1.05f
 
-    // Debounce : après arrêt du zoom, demander la HD de la page courante
+    val currentPageState = rememberUpdatedState(state.currentPage)
+    val totalPagesState = rememberUpdatedState(state.totalPages)
+
+    // Debounce : demande la HD de la page courante après arrêt du zoom
     LaunchedEffect(state.currentPage, scale) {
         if (scale > 1.05f) {
             delay(200)
@@ -310,10 +315,21 @@ fun PdfViewerScreen(
         }
     }
 
-    LaunchedEffect(state.currentPage) {
-        translation = Offset(translation.x, 0f)
+    // Reset translation quand on quitte le mode zoom
+    LaunchedEffect(isZoomed) {
+        if (!isZoomed) {
+            translation = Offset.Zero
+        }
     }
 
+    // Reset translation Y quand on change de page en zoom
+    LaunchedEffect(state.currentPage) {
+        if (scale > 1.05f) {
+            translation = Offset(translation.x, 0f)
+        }
+    }
+
+    // Suivi page visible
     LaunchedEffect(listState, state.totalPages) {
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
@@ -324,6 +340,7 @@ fun PdfViewerScreen(
             }
     }
 
+    // Préchargement
     LaunchedEffect(listState, state.totalPages, state.pageCache.size) {
         snapshotFlow {
             val first = listState.firstVisibleItemIndex
@@ -414,6 +431,8 @@ fun PdfViewerScreen(
                     .clipToBounds()
                     .pointerInput(Unit) {
                         var lastTapTime = 0L
+                        var edgePullY = 0f
+                        var pendingPage: Int? = null
 
                         awaitEachGesture {
                             val down = awaitFirstDown(
@@ -425,6 +444,8 @@ fun PdfViewerScreen(
 
                             var maxPointers = 1
                             var totalDrag = Offset.Zero
+                            edgePullY = 0f
+                            pendingPage = null
 
                             do {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -432,6 +453,7 @@ fun PdfViewerScreen(
                                 maxPointers = maxOf(maxPointers, pointerCount)
 
                                 if (pointerCount > 1) {
+                                    // ZOOM (2+ doigts)
                                     val zoom = event.calculateZoom()
                                     val pan = event.calculatePan()
                                     val centroid = event.calculateCentroid(useCurrent = true)
@@ -459,32 +481,46 @@ fun PdfViewerScreen(
                                     scale = newScale
                                     translation = newTranslation
                                     event.changes.forEach { it.consume() }
-                                } else if (pointerCount == 1) {
+                                } else if (pointerCount == 1 && scale > 1.05f) {
+                                    // PAN en Mode 2 (zoomé)
                                     val drag = event.changes[0].positionChange()
                                     totalDrag += drag
 
-                                    if (scale > 1.05f) {
-                                        val maxX = (size.width * (scale - 1)) / 2f
-                                        val maxY = (size.height * (scale - 1)) / 2f
+                                    val maxX = (size.width * (scale - 1)) / 2f
+                                    val maxY = (size.height * (scale - 1)) / 2f
 
-                                        val newX = (translation.x + drag.x).coerceIn(-maxX, maxX)
-                                        val newY = (translation.y + drag.y).coerceIn(-maxY, maxY)
+                                    val proposedX = translation.x + drag.x
+                                    val proposedY = translation.y + drag.y
+                                    val clampedX = proposedX.coerceIn(-maxX, maxX)
+                                    val clampedY = proposedY.coerceIn(-maxY, maxY)
+                                    val overshootY = proposedY - clampedY
 
-                                        val atVerticalEdge =
-                                            (drag.y < 0f && translation.y <= -maxY) ||
-                                            (drag.y > 0f && translation.y >= maxY)
-                                        val dragDominantVert = abs(drag.y) >= abs(drag.x)
+                                    translation = Offset(clampedX, clampedY)
 
-                                        if (atVerticalEdge && dragDominantVert && drag.y != 0f) {
-                                            // Ne pas consommer : LazyColumn scrolle
-                                        } else {
-                                            translation = Offset(newX, newY)
-                                            event.changes.forEach { it.consume() }
-                                        }
+                                    if (abs(overshootY) > 0.5f) {
+                                        edgePullY += overshootY
+                                    } else {
+                                        edgePullY = 0f
                                     }
+
+                                    event.changes.forEach { it.consume() }
                                 }
+                                // Mode 1 (non zoomé) 1 doigt : on ne consomme pas,
+                                // LazyColumn scrolle tout seul
                             } while (event.changes.any { it.pressed })
 
+                            // Fin du geste : vérifier si on doit changer de page (Mode 2)
+                            if (scale > 1.05f) {
+                                val cur = currentPageState.value
+                                val total = totalPagesState.value
+                                if (edgePullY < -120f && cur + 1 < total) {
+                                    pendingPage = cur + 1
+                                } else if (edgePullY > 120f && cur - 1 >= 0) {
+                                    pendingPage = cur - 1
+                                }
+                            }
+
+                            // Double-tap
                             val upTime = System.currentTimeMillis()
                             val duration = upTime - downTime
                             val totalDistance = totalDrag.getDistance()
@@ -515,35 +551,69 @@ fun PdfViewerScreen(
                                     lastTapTime = upTime
                                 }
                             }
+
+                            // Applique le changement de page s'il y en a un
+                            pendingPage?.let { target ->
+                                translation = Offset.Zero
+                                onJumpToPage(target)
+                                coroutineScope.launch {
+                                    listState.scrollToItem(target)
+                                }
+                                onRequestHighQuality(target)
+                            }
                         }
                     }
             ) {
+                // LazyColumn toujours composé, caché quand zoomé
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = translation.x
-                            translationY = translation.y
-                        }
+                        .alpha(if (isZoomed) 0f else 1f)
                 ) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
+                        userScrollEnabled = !isZoomed,
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         items(state.totalPages) { pageIndex ->
-                            val useHq = isZoomed && pageIndex == state.currentPage
-                            val displayBitmap = if (useHq) {
-                                state.hqPageCache[pageIndex] ?: state.pageCache[pageIndex]
-                            } else {
-                                state.pageCache[pageIndex]
-                            }
                             PdfPageItem(
                                 pageIndex = pageIndex,
-                                bitmap = displayBitmap,
+                                bitmap = state.pageCache[pageIndex],
                                 isNightMode = isNightMode
+                            )
+                        }
+                    }
+                }
+
+                // Page focus en Mode 2 (zoomée)
+                if (isZoomed) {
+                    val pageBitmap = state.hqPageCache[state.currentPage]
+                        ?: state.pageCache[state.currentPage]
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (pageBitmap != null) {
+                            Image(
+                                bitmap = pageBitmap.asImageBitmap(),
+                                contentDescription = "Page ${state.currentPage + 1}",
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                        translationX = translation.x
+                                        translationY = translation.y
+                                    },
+                                contentScale = ContentScale.Fit,
+                                colorFilter = if (isNightMode) {
+                                    ColorFilter.colorMatrix(NightModeColorMatrix)
+                                } else null
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -584,7 +654,7 @@ fun PdfViewerScreen(
 
             Text(
                 text = if (isZoomed) {
-                    "1 doigt = déplacer  •  2 doigts = zoomer  •  au bord = changer de page"
+                    "1 doigt = déplacer (au bord = page)  •  2 doigts = zoomer"
                 } else {
                     "1 doigt = défiler  •  2 doigts ou double-tap = zoomer"
                 },
