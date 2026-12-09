@@ -299,7 +299,6 @@ fun PdfViewerScreen(
     var translation by remember { mutableStateOf(Offset.Zero) }
     val isZoomed = scale > 1.05f
 
-    // Conserve le côté gauche/droite au changement de page, remet Y à 0
     LaunchedEffect(state.currentPage) {
         translation = Offset(translation.x, 0f)
     }
@@ -397,7 +396,6 @@ fun PdfViewerScreen(
                 }
             }
 
-            // ZONE DE SCROLL AVEC ZOOM (comportement Xodo)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -423,7 +421,6 @@ fun PdfViewerScreen(
                                 maxPointers = maxOf(maxPointers, pointerCount)
 
                                 if (pointerCount > 1) {
-                                    // ===== 2+ DOIGTS : ZOOM + PAN =====
                                     val zoom = event.calculateZoom()
                                     val pan = event.calculatePan()
                                     val centroid = event.calculateCentroid(useCurrent = true)
@@ -452,12 +449,10 @@ fun PdfViewerScreen(
                                     translation = newTranslation
                                     event.changes.forEach { it.consume() }
                                 } else if (pointerCount == 1) {
-                                    // ===== 1 DOIGT =====
                                     val drag = event.changes[0].positionChange()
                                     totalDrag += drag
 
                                     if (scale > 1.05f) {
-                                        // Zoomé : pan 2 directions, libération au bord vertical
                                         val maxX = (size.width * (scale - 1)) / 2f
                                         val maxY = (size.height * (scale - 1)) / 2f
 
@@ -470,18 +465,15 @@ fun PdfViewerScreen(
                                         val dragDominantVert = abs(drag.y) >= abs(drag.x)
 
                                         if (atVerticalEdge && dragDominantVert && drag.y != 0f) {
-                                            // Au bord vertical : laisser LazyColumn scroller
-                                            // (on ne consomme PAS)
+                                            // Ne pas consommer : LazyColumn scrolle
                                         } else {
                                             translation = Offset(newX, newY)
                                             event.changes.forEach { it.consume() }
                                         }
                                     }
-                                    // Non zoomé : on ne consomme pas → LazyColumn scrolle
                                 }
                             } while (event.changes.any { it.pressed })
 
-                            // DÉTECTION DU DOUBLE-TAP
                             val upTime = System.currentTimeMillis()
                             val duration = upTime - downTime
                             val totalDistance = totalDrag.getDistance()
@@ -519,12 +511,12 @@ fun PdfViewerScreen(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = translation.x,
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = translation.x
                             translationY = translation.y
-                        ),
+                        },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     items(state.totalPages) { pageIndex ->
