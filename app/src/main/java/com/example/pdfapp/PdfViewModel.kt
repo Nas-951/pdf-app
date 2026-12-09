@@ -23,7 +23,6 @@ data class PdfUiState(
     val isSearching: Boolean = false,
     val searchResults: List<SearchResult> = emptyList(),
     val lastSearchQuery: String = "",
-    // Cache des pages chargées : index -> Bitmap
     val pageCache: Map<Int, Bitmap> = emptyMap()
 )
 
@@ -138,10 +137,6 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * Charge une page si elle n'est pas déjà dans le cache.
-     * Appelé par le LazyColumn quand une page devient visible.
-     */
     fun loadPageIfNeeded(index: Int) {
         val state = _uiState.value
         if (state.currentUri == null) return
@@ -164,9 +159,6 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * Met à jour la page courante (appelé au scroll).
-     */
     fun setCurrentPage(index: Int) {
         val state = _uiState.value
         if (index < 0 || index >= state.totalPages) return
@@ -186,8 +178,6 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goToPage(index: Int) {
-        // Dans le scroll continu, goToPage doit juste mettre à jour la page courante
-        // Le scroll visuel est géré par l'UI via LazyListState
         setCurrentPage(index)
     }
 
