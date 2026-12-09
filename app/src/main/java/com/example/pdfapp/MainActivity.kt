@@ -303,13 +303,11 @@ fun PdfViewerScreen(
     var scale by remember { mutableFloatStateOf(1f) }
     var translation by remember { mutableStateOf(Offset.Zero) }
 
-    // ✅ derivedStateOf pour éviter les recompositions inutiles
     val isZoomed by remember { derivedStateOf { scale > 1.05f } }
 
     val currentPageState = rememberUpdatedState(state.currentPage)
     val totalPagesState = rememberUpdatedState(state.totalPages)
 
-    // Debounce HD
     LaunchedEffect(state.currentPage, scale) {
         if (scale > 1.05f) {
             delay(200)
@@ -317,14 +315,19 @@ fun PdfViewerScreen(
         }
     }
 
-    // Reset translation quand on quitte le zoom
     LaunchedEffect(isZoomed) {
         if (!isZoomed) {
             translation = Offset.Zero
         }
     }
 
-    // Suivi page visible
+    // Garde la position horizontale, remet la verticale à zéro
+    LaunchedEffect(state.currentPage) {
+        if (scale > 1.05f) {
+            translation = Offset(translation.x, 0f)
+        }
+    }
+
     LaunchedEffect(listState, state.totalPages) {
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
@@ -335,7 +338,6 @@ fun PdfViewerScreen(
             }
     }
 
-    // Préchargement
     LaunchedEffect(listState, state.totalPages, state.pageCache.size) {
         snapshotFlow {
             val first = listState.firstVisibleItemIndex
@@ -448,7 +450,6 @@ fun PdfViewerScreen(
                                 maxPointers = maxOf(maxPointers, pointerCount)
 
                                 if (pointerCount > 1) {
-                                    // ZOOM
                                     val zoom = event.calculateZoom()
                                     val pan = event.calculatePan()
                                     val centroid = event.calculateCentroid(useCurrent = true)
@@ -477,7 +478,6 @@ fun PdfViewerScreen(
                                     translation = newTranslation
                                     event.changes.forEach { it.consume() }
                                 } else if (pointerCount == 1 && scale > 1.05f) {
-                                    // PAN (mode zoomé)
                                     val drag = event.changes[0].positionChange()
                                     totalDrag += drag
 
@@ -502,7 +502,6 @@ fun PdfViewerScreen(
                                 }
                             } while (event.changes.any { it.pressed })
 
-                            // Changement de page si tiré au bord
                             if (scale > 1.05f) {
                                 val cur = currentPageState.value
                                 val total = totalPagesState.value
@@ -513,7 +512,6 @@ fun PdfViewerScreen(
                                 }
                             }
 
-                            // Double-tap
                             val upTime = System.currentTimeMillis()
                             val duration = upTime - downTime
                             val totalDistance = totalDrag.getDistance()
@@ -545,9 +543,9 @@ fun PdfViewerScreen(
                                 }
                             }
 
-                            // Appliquer le changement de page
                             pendingPage?.let { target ->
-                                translation = Offset.Zero
+                                // ✅ Correction : garde le côté gauche/droite, remet en haut
+                                translation = Offset(translation.x, 0f)
                                 onJumpToPage(target)
                                 coroutineScope.launch {
                                     listState.scrollToItem(target)
@@ -557,7 +555,6 @@ fun PdfViewerScreen(
                         }
                     }
             ) {
-                // ✅ LazyColumn DÉMONTÉ quand zoomé (plus de calcul de layout inutile)
                 if (!isZoomed) {
                     LazyColumn(
                         state = listState,
@@ -573,7 +570,6 @@ fun PdfViewerScreen(
                         }
                     }
                 } else {
-                    // Mode focus : une seule page, très fluide
                     val pageBitmap = state.hqPageCache[state.currentPage]
                         ?: state.pageCache[state.currentPage]
                     Box(
@@ -605,7 +601,6 @@ fun PdfViewerScreen(
                     }
                 }
 
-                // ✅ Badge isolé
                 Box(modifier = Modifier.align(Alignment.TopEnd)) {
                     ZoomBadge(
                         scale = scale,
@@ -618,7 +613,6 @@ fun PdfViewerScreen(
                 }
             }
 
-            // ✅ Texte d'aide isolé
             HelpText(isZoomed = isZoomed)
         }
     }
