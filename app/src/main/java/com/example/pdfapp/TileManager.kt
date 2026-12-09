@@ -23,10 +23,15 @@ class TileManager(private val renderer: PdfiumRendererHelper) {
         zoomLevel: Int
     ): Bitmap? {
         val key = "${pageIndex}_${tileX}_${tileY}_$zoomLevel"
-        cacheMutex.withLock {
-            cache[key]?.let { return it }
-        }
 
+        // ✅ Étape 1 : vérifier le cache sans return imbriqué
+        var cachedBitmap: Bitmap? = null
+        cacheMutex.withLock {
+            cachedBitmap = cache[key]
+        }
+        cachedBitmap?.let { return it }
+
+        // ✅ Étape 2 : rendre la tuile si absente du cache
         val startX = tileX * tileSize
         val startY = tileY * tileSize
         val drawSize = tileSize
@@ -51,6 +56,8 @@ class TileManager(private val renderer: PdfiumRendererHelper) {
     }
 
     fun clearCache() {
-        cacheMutex.withLock { cache.clear() }
+        cacheMutex.withLock {
+            cache.clear()
+        }
     }
 }
