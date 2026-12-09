@@ -66,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -507,8 +508,7 @@ fun PdfViewerScreen(
                         }
                     }
             ) {
-                LazyColumn(
-                    state = listState,
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -516,15 +516,21 @@ fun PdfViewerScreen(
                             scaleY = scale
                             translationX = translation.x
                             translationY = translation.y
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        }
                 ) {
-                    items(state.totalPages) { pageIndex ->
-                        PdfPageItem(
-                            pageIndex = pageIndex,
-                            bitmap = state.pageCache[pageIndex],
-                            isNightMode = isNightMode
-                        )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        items(state.totalPages) { pageIndex ->
+                            PdfPageItem(
+                                pageIndex = pageIndex,
+                                bitmap = state.pageCache[pageIndex],
+                                isNightMode = isNightMode
+                            )
+                        }
                     }
                 }
 
