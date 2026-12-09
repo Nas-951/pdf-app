@@ -66,7 +66,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -84,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pdfapp.ui.theme.PdfAppTheme
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -156,7 +156,8 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             onSearch = viewModel::searchInCurrentPdf,
             onClearSearch = viewModel::clearSearch,
             onPageVisible = viewModel::setCurrentPage,
-            onRequestPage = viewModel::loadPageIfNeeded
+            onRequestPage = viewModel::loadPageIfNeeded,
+            onRequestHighQuality = viewModel::requestHighQuality
         )
     }
 }
@@ -285,7 +286,8 @@ fun PdfViewerScreen(
     onSearch: (String) -> Unit,
     onClearSearch: () -> Unit,
     onPageVisible: (Int) -> Unit,
-    onRequestPage: (Int) -> Unit
+    onRequestPage: (Int) -> Unit,
+    onRequestHighQuality: (Int) -> Unit
 ) {
     var isNightMode by rememberSaveable { mutableStateOf(false) }
     var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
@@ -299,6 +301,14 @@ fun PdfViewerScreen(
     var scale by remember { mutableFloatStateOf(1f) }
     var translation by remember { mutableStateOf(Offset.Zero) }
     val isZoomed = scale > 1.05f
+
+    // Debounce : après arrêt du zoom, demander la HD de la page courante
+    LaunchedEffect(state.currentPage, scale) {
+        if (scale > 1.05f) {
+            delay(200)
+            onRequestHighQuality(state.currentPage)
+        }
+    }
 
     LaunchedEffect(state.currentPage) {
         translation = Offset(translation.x, 0f)
@@ -516,7 +526,6 @@ fun PdfViewerScreen(
                             scaleY = scale
                             translationX = translation.x
                             translationY = translation.y
-                            compositingStrategy = CompositingStrategy.Offscreen
                         }
                 ) {
                     LazyColumn(
@@ -525,9 +534,15 @@ fun PdfViewerScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         items(state.totalPages) { pageIndex ->
+                            val useHq = isZoomed && pageIndex == state.currentPage
+                            val displayBitmap = if (useHq) {
+                                state.hqPageCache[pageIndex] ?: state.pageCache[pageIndex]
+                            } else {
+                                state.pageCache[pageIndex]
+                            }
                             PdfPageItem(
                                 pageIndex = pageIndex,
-                                bitmap = state.pageCache[pageIndex],
+                                bitmap = displayBitmap,
                                 isNightMode = isNightMode
                             )
                         }
