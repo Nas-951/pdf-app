@@ -300,7 +300,7 @@ fun PdfViewerScreen(
 
     // Recentre la translation quand on change de page (scroll 1 doigt)
     LaunchedEffect(state.currentPage) {
-        translation = Offset.Zero
+        translation = Offset(translation.x, 0f)
     }
 
     LaunchedEffect(listState, state.totalPages) {
