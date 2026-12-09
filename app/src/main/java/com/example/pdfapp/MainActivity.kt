@@ -45,11 +45,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -255,6 +258,9 @@ fun PdfViewerScreen(
     onClose: () -> Unit,
     onRequestHighQuality: () -> Unit
 ) {
+    // État du Mode Nuit, sauvegardé si l'écran tourne
+    var isNightMode by rememberSaveable { mutableStateOf(false) }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -273,8 +279,17 @@ fun PdfViewerScreen(
                     }
                 },
                 actions = {
+                    // BOUTON MODE NUIT
+                    TextButton(onClick = { isNightMode = !isNightMode }) {
+                        Text(
+                            text = if (isNightMode) "Mode Jour" else "Mode Nuit",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Text(
-                        text = "${state.currentPage + 1} / ${state.totalPages}",
+                        text = "  ${state.currentPage + 1}/${state.totalPages}",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(end = 16.dp)
@@ -293,6 +308,7 @@ fun PdfViewerScreen(
                 onPrev = onPrev,
                 onNext = onNext,
                 onRequestHighQuality = onRequestHighQuality,
+                isNightMode = isNightMode,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -324,18 +340,28 @@ private fun computeFitSize(bitmap: Bitmap?, containerSize: IntSize): Pair<Float,
     }
 }
 
+// Matrice d'inversion des couleurs pour le Mode Nuit
+private val NightModeColorMatrix = ColorMatrix(
+    floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f,
+        0f, -1f, 0f, 0f, 255f,
+        0f, 0f, -1f, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f
+    )
+)
+
 @Composable
 fun ZoomablePdfPage(
     state: PdfUiState,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onRequestHighQuality: () -> Unit,
+    isNightMode: Boolean,
     modifier: Modifier = Modifier
 ) {
     var scale by remember(state.currentPage) { mutableFloatStateOf(1f) }
     var translation by remember(state.currentPage) { mutableStateOf(Offset.Zero) }
 
-    // Déclencheur de netteté Niveau 2
     LaunchedEffect(scale) {
         if (scale > 1.5f) {
             delay(180)
@@ -366,7 +392,6 @@ fun ZoomablePdfPage(
                         maxPointers = maxOf(maxPointers, pointerCount)
 
                         if (pointerCount > 1) {
-                            // --- ZOOM 2 DOIGTS ---
                             val zoom = event.calculateZoom()
                             val pan = event.calculatePan()
                             val centroid = event.calculateCentroid(useCurrent = true)
@@ -397,13 +422,11 @@ fun ZoomablePdfPage(
                             scale = newScale
                             event.changes.forEach { it.consume() }
                         } else if (event.changes.isNotEmpty()) {
-                            // --- 1 DOIGT ---
                             val drag = event.changes[0].positionChange()
                             totalDragX += drag.x
                             totalDragY += drag.y
 
                             if (scale > 1.05f) {
-                                // Pan
                                 var newTranslation = translation + drag
                                 val (fitW, fitH) = computeFitSize(state.bitmap, size)
                                 val maxX = ((fitW * scale - size.width) / 2f).coerceAtLeast(0f)
@@ -422,7 +445,6 @@ fun ZoomablePdfPage(
                     val duration = upTime - downTime
                     val totalDistance = Offset(totalDragX, totalDragY).getDistance()
 
-                    // Changement de page (uniquement si non zoomé, 1 doigt, et mouvement vertical suffisant)
                     if (maxPointers == 1 && scale <= 1.05f && duration > 100) {
                         if (totalDragY < -120f) {
                             onNext()
@@ -435,18 +457,14 @@ fun ZoomablePdfPage(
                         }
                     }
 
-                    // Détection Double-Tap (uniquement si le geste était court et immobile)
                     if (maxPointers == 1 && duration < 300 && totalDistance < 40f) {
                         if (upTime - lastTapTime < 350) {
-                            // DOUBLE TAP DÉTECTÉ !
                             val cx = size.width / 2f
                             val cy = size.height / 2f
                             if (scale > 1.05f) {
-                                // Dézoom
                                 scale = 1f
                                 translation = Offset.Zero
                             } else {
-                                // Zoom rapide 2.5x
                                 val targetScale = 2.5f
                                 val ratio = targetScale / scale
                                 var newTranslation = Offset(
@@ -463,7 +481,7 @@ fun ZoomablePdfPage(
                                 translation = newTranslation
                                 scale = targetScale
                             }
-                            lastTapTime = 0L // Reset
+                            lastTapTime = 0L
                         } else {
                             lastTapTime = upTime
                             lastTapPos = downPos
@@ -485,7 +503,10 @@ fun ZoomablePdfPage(
                         translationX = translation.x,
                         translationY = translation.y
                     ),
-                contentScale = ContentScale.Fit
+                contentScale = ContentScale.Fit,
+                colorFilter = if (isNightMode) {
+                    ColorFilter.colorMatrix(NightModeColorMatrix)
+                } else null
             )
         }
         if (state.isLoading) {
