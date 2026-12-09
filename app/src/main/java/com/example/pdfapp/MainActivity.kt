@@ -85,6 +85,7 @@ import com.example.pdfapp.ui.theme.PdfAppTheme
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -298,7 +299,7 @@ fun PdfViewerScreen(
     var translation by remember { mutableStateOf(Offset.Zero) }
     val isZoomed = scale > 1.05f
 
-    // Recentre la translation quand on change de page (scroll 1 doigt)
+    // Conserve le côté gauche/droite au changement de page, remet Y à 0
     LaunchedEffect(state.currentPage) {
         translation = Offset(translation.x, 0f)
     }
@@ -396,8 +397,7 @@ fun PdfViewerScreen(
                 }
             }
 
-            // ZONE DE SCROLL AVEC ZOOM
-            // Règle : 1 doigt = scroll (LazyColumn), 2 doigts = zoom+pan
+            // ZONE DE SCROLL AVEC ZOOM (comportement Xodo)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -452,9 +452,32 @@ fun PdfViewerScreen(
                                     translation = newTranslation
                                     event.changes.forEach { it.consume() }
                                 } else if (pointerCount == 1) {
-                                    // ===== 1 DOIGT : ON NE CONSOMME PAS =====
-                                    // LazyColumn reçoit les événements et fait le scroll
-                                    totalDrag += event.changes[0].positionChange()
+                                    // ===== 1 DOIGT =====
+                                    val drag = event.changes[0].positionChange()
+                                    totalDrag += drag
+
+                                    if (scale > 1.05f) {
+                                        // Zoomé : pan 2 directions, libération au bord vertical
+                                        val maxX = (size.width * (scale - 1)) / 2f
+                                        val maxY = (size.height * (scale - 1)) / 2f
+
+                                        val newX = (translation.x + drag.x).coerceIn(-maxX, maxX)
+                                        val newY = (translation.y + drag.y).coerceIn(-maxY, maxY)
+
+                                        val atVerticalEdge =
+                                            (drag.y < 0f && translation.y <= -maxY) ||
+                                            (drag.y > 0f && translation.y >= maxY)
+                                        val dragDominantVert = abs(drag.y) >= abs(drag.x)
+
+                                        if (atVerticalEdge && dragDominantVert && drag.y != 0f) {
+                                            // Au bord vertical : laisser LazyColumn scroller
+                                            // (on ne consomme PAS)
+                                        } else {
+                                            translation = Offset(newX, newY)
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                    // Non zoomé : on ne consomme pas → LazyColumn scrolle
                                 }
                             } while (event.changes.any { it.pressed })
 
@@ -464,7 +487,6 @@ fun PdfViewerScreen(
                             val totalDistance = totalDrag.getDistance()
                             if (maxPointers == 1 && duration < 300 && totalDistance < 40f) {
                                 if (upTime - lastTapTime < 350) {
-                                    // Double-tap détecté
                                     val cx = size.width / 2f
                                     val cy = size.height / 2f
                                     if (scale > 1.05f) {
@@ -548,7 +570,11 @@ fun PdfViewerScreen(
             }
 
             Text(
-                text = "1 doigt = défiler  •  2 doigts = zoom + déplacement  •  double-tap = zoom rapide",
+                text = if (isZoomed) {
+                    "1 doigt = déplacer  •  2 doigts = zoomer  •  au bord = changer de page"
+                } else {
+                    "1 doigt = défiler  •  2 doigts ou double-tap = zoomer"
+                },
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
