@@ -23,10 +23,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -89,6 +93,7 @@ class MainActivity : ComponentActivity() {
 fun AppRoot(viewModel: PdfViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
     val recents by viewModel.recents.collectAsState()
+    val bookmarks by viewModel.bookmarks.collectAsState()
     val context = LocalContext.current
 
     val launcher = rememberLauncherForActivityResult(
@@ -128,10 +133,13 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
     } else {
         PdfViewerScreen(
             state = state,
+            bookmarks = bookmarks,
             onPrev = viewModel::prevPage,
             onNext = viewModel::nextPage,
             onClose = viewModel::reset,
-            onRequestHighQuality = viewModel::requestHighQuality
+            onRequestHighQuality = viewModel::requestHighQuality,
+            onToggleBookmark = viewModel::toggleBookmark,
+            onJumpToBookmark = viewModel::goToPage
         )
     }
 }
@@ -253,13 +261,17 @@ fun RecentItemRow(
 @Composable
 fun PdfViewerScreen(
     state: PdfUiState,
+    bookmarks: List<Int>,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onClose: () -> Unit,
-    onRequestHighQuality: () -> Unit
+    onRequestHighQuality: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onJumpToBookmark: (Int) -> Unit
 ) {
-    // État du Mode Nuit, sauvegardé si l'écran tourne
     var isNightMode by rememberSaveable { mutableStateOf(false) }
+    var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
+    val isCurrentBookmarked = state.currentPage in bookmarks
 
     Scaffold(
         topBar = {
@@ -279,20 +291,11 @@ fun PdfViewerScreen(
                     }
                 },
                 actions = {
-                    // BOUTON MODE NUIT
-                    TextButton(onClick = { isNightMode = !isNightMode }) {
-                        Text(
-                            text = if (isNightMode) "Mode Jour" else "Mode Nuit",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
                     Text(
-                        text = "  ${state.currentPage + 1}/${state.totalPages}",
+                        text = "${state.currentPage + 1} / ${state.totalPages}",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(end = 16.dp)
+                        modifier = Modifier.padding(end = 12.dp)
                     )
                 }
             )
@@ -303,6 +306,38 @@ fun PdfViewerScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            // Barre d'outils secondaire (nuit + signet + liste)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { isNightMode = !isNightMode }) {
+                    Text(
+                        text = if (isNightMode) "☀️ Jour" else "🌙 Nuit",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                TextButton(onClick = onToggleBookmark) {
+                    Text(
+                        text = if (isCurrentBookmarked) "★ Page" else "☆ Page",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
+                    )
+                }
+                TextButton(onClick = { showBookmarksDialog = true }) {
+                    Text(
+                        text = "Signets (${bookmarks.size})",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             ZoomablePdfPage(
                 state = state,
                 onPrev = onPrev,
@@ -325,6 +360,61 @@ fun PdfViewerScreen(
             )
         }
     }
+
+    if (showBookmarksDialog) {
+        AlertDialog(
+            onDismissRequest = { showBookmarksDialog = false },
+            title = { Text("Signets") },
+            text = {
+                if (bookmarks.isEmpty()) {
+                    Text(
+                        "Aucun signet pour ce PDF.\n\nTape sur ☆ Page pour ajouter la page actuelle.",
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 400.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        bookmarks.forEach { page ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onJumpToBookmark(page)
+                                        showBookmarksDialog = false
+                                    }
+                                    .padding(vertical = 14.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "★",
+                                    fontSize = 18.sp,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.padding(end = 12.dp)
+                                )
+                                Text(
+                                    text = "Page ${page + 1}",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showBookmarksDialog = false }) {
+                    Text("Fermer")
+                }
+            }
+        )
+    }
 }
 
 private fun computeFitSize(bitmap: Bitmap?, containerSize: IntSize): Pair<Float, Float> {
@@ -340,7 +430,6 @@ private fun computeFitSize(bitmap: Bitmap?, containerSize: IntSize): Pair<Float,
     }
 }
 
-// Matrice d'inversion des couleurs pour le Mode Nuit
 private val NightModeColorMatrix = ColorMatrix(
     floatArrayOf(
         -1f, 0f, 0f, 0f, 255f,
