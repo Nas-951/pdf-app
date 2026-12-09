@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 
 data class PdfUiState(
     val isLoading: Boolean = false,
@@ -18,12 +19,12 @@ data class PdfUiState(
     val fileName: String? = null,
     val currentPage: Int = 0,
     val totalPages: Int = 0,
-    val bitmap: Bitmap? = null,
     val currentUri: String? = null,
-    val renderedWidth: Int = 0,
     val isSearching: Boolean = false,
     val searchResults: List<SearchResult> = emptyList(),
-    val lastSearchQuery: String = ""
+    val lastSearchQuery: String = "",
+    // Cache des pages chargées : index -> Bitmap
+    val pageCache: Map<Int, Bitmap> = emptyMap()
 )
 
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
@@ -32,6 +33,8 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val bookmarkStore = BookmarkStore(app)
     private val searchHelper = PdfSearchHelper(app)
     private val renderMutex = Mutex()
+    private val pageLoading = ConcurrentHashMap<Int, Boolean>()
+    private var currentBaseWidth: Int = 1080
 
     private val _uiState = MutableStateFlow(PdfUiState())
     val uiState = _uiState.asStateFlow()
@@ -94,12 +97,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun getBaseWidth(): Int {
         val w = getApplication<Application>().resources.displayMetrics.widthPixels
-        return (w * 2).coerceIn(1080, 2200)
-    }
-
-    private fun getHighQualityWidth(): Int {
-        val w = getApplication<Application>().resources.displayMetrics.widthPixels
-        return (w * 3.2f).toInt().coerceIn(2000, 3500)
+        return (w * 1.8f).toInt().coerceIn(1000, 2000)
     }
 
     fun loadPdf(uri: Uri, startPage: Int = 0) {
@@ -114,8 +112,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val total = renderer.pageCount
                 val page = startPage.coerceIn(0, (total - 1).coerceAtLeast(0))
-                val targetWidth = getBaseWidth()
-                val bmp = renderer.renderPage(page, targetWidth)
+                currentBaseWidth = getBaseWidth()
 
                 val uriStr = uri.toString()
                 recentStore.addOrUpdate(
@@ -134,37 +131,49 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                     fileName = name,
                     currentPage = page,
                     totalPages = total,
-                    bitmap = bmp,
-                    currentUri = uriStr,
-                    renderedWidth = targetWidth
+                    currentUri = uriStr
                 )
                 refreshBookmarks()
             }
         }
     }
 
-    fun requestHighQuality() {
-        val snapshot = _uiState.value
-        if (snapshot.bitmap == null) return
-        val targetWidth = getHighQualityWidth()
-        if (snapshot.renderedWidth >= targetWidth * 0.85) return
+    /**
+     * Charge une page si elle n'est pas déjà dans le cache.
+     * Appelé par le LazyColumn quand une page devient visible.
+     */
+    fun loadPageIfNeeded(index: Int) {
+        val state = _uiState.value
+        if (state.currentUri == null) return
+        if (index < 0 || index >= state.totalPages) return
+        if (state.pageCache.containsKey(index)) return
+        if (pageLoading.containsKey(index)) return
 
+        pageLoading[index] = true
         viewModelScope.launch {
-            renderMutex.withLock {
-                val current = _uiState.value
-                if (current.bitmap == null) return@withLock
-                if (current.currentPage != snapshot.currentPage) return@withLock
-                if (current.renderedWidth >= targetWidth * 0.85) return@withLock
-
-                val bmp = renderer.renderPage(snapshot.currentPage, targetWidth)
+            try {
+                val bmp = renderer.renderPage(index, currentBaseWidth)
                 if (bmp != null) {
-                    _uiState.value = _uiState.value.copy(
-                        bitmap = bmp,
-                        renderedWidth = targetWidth
-                    )
+                    val newCache = _uiState.value.pageCache.toMutableMap()
+                    newCache[index] = bmp
+                    _uiState.value = _uiState.value.copy(pageCache = newCache)
                 }
+            } finally {
+                pageLoading.remove(index)
             }
         }
+    }
+
+    /**
+     * Met à jour la page courante (appelé au scroll).
+     */
+    fun setCurrentPage(index: Int) {
+        val state = _uiState.value
+        if (index < 0 || index >= state.totalPages) return
+        if (state.currentPage == index) return
+        _uiState.value = state.copy(currentPage = index)
+        state.currentUri?.let { recentStore.updateProgress(it, index) }
+        refreshRecents()
     }
 
     fun resumeRecent(recent: RecentPdf) {
@@ -177,27 +186,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goToPage(index: Int) {
-        val state = _uiState.value
-        if (index < 0 || index >= state.totalPages) return
-        viewModelScope.launch {
-            renderMutex.withLock {
-                _uiState.value = _uiState.value.copy(isLoading = true)
-                val targetWidth = getBaseWidth()
-                val bmp = renderer.renderPage(index, targetWidth)
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    currentPage = index,
-                    bitmap = bmp,
-                    renderedWidth = targetWidth
-                )
-                state.currentUri?.let { recentStore.updateProgress(it, index) }
-                refreshRecents()
-            }
-        }
+        // Dans le scroll continu, goToPage doit juste mettre à jour la page courante
+        // Le scroll visuel est géré par l'UI via LazyListState
+        setCurrentPage(index)
     }
-
-    fun nextPage() = goToPage(_uiState.value.currentPage + 1)
-    fun prevPage() = goToPage(_uiState.value.currentPage - 1)
 
     fun reset() {
         viewModelScope.launch {
@@ -205,6 +197,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 renderer.close()
                 _uiState.value = PdfUiState()
                 _bookmarks.value = emptyList()
+                pageLoading.clear()
                 refreshRecents()
             }
         }
