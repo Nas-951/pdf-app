@@ -26,6 +26,7 @@ data class PdfUiState(
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val renderer = PdfRendererHelper(app)
     private val recentStore = RecentPdfStore(app)
+    private val bookmarkStore = BookmarkStore(app)
     private val renderMutex = Mutex()
 
     private val _uiState = MutableStateFlow(PdfUiState())
@@ -34,12 +35,31 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val _recents = MutableStateFlow<List<RecentPdf>>(emptyList())
     val recents = _recents.asStateFlow()
 
+    private val _bookmarks = MutableStateFlow<List<Int>>(emptyList())
+    val bookmarks = _bookmarks.asStateFlow()
+
     init {
         refreshRecents()
     }
 
     fun refreshRecents() {
         _recents.value = recentStore.getAll()
+    }
+
+    private fun refreshBookmarks() {
+        val uri = _uiState.value.currentUri
+        if (uri == null) {
+            _bookmarks.value = emptyList()
+            return
+        }
+        _bookmarks.value = bookmarkStore.getBookmarks(uri)
+    }
+
+    fun toggleBookmark() {
+        val uri = _uiState.value.currentUri ?: return
+        val page = _uiState.value.currentPage
+        bookmarkStore.toggleBookmark(uri, page)
+        refreshBookmarks()
     }
 
     private fun getBaseWidth(): Int {
@@ -88,6 +108,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                     currentUri = uriStr,
                     renderedWidth = targetWidth
                 )
+                refreshBookmarks()
             }
         }
     }
@@ -153,6 +174,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             renderMutex.withLock {
                 renderer.close()
                 _uiState.value = PdfUiState()
+                _bookmarks.value = emptyList()
                 refreshRecents()
             }
         }
