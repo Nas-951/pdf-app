@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -83,6 +84,7 @@ import com.example.pdfapp.ui.theme.PdfAppTheme
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -295,6 +297,9 @@ fun PdfViewerScreen(
     var scale by remember { mutableFloatStateOf(1f) }
     var translation by remember { mutableStateOf(Offset.Zero) }
 
+    val isZoomed = scale > 1.05f
+
+    // Suivi de la page visible
     LaunchedEffect(listState, state.totalPages) {
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
@@ -305,6 +310,7 @@ fun PdfViewerScreen(
             }
     }
 
+    // Pré-chargement des pages
     LaunchedEffect(listState, state.totalPages, state.pageCache.size) {
         snapshotFlow {
             val first = listState.firstVisibleItemIndex
@@ -388,30 +394,41 @@ fun PdfViewerScreen(
                 }
             }
 
+            // ZONE DE SCROLL AVEC ZOOM
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clipToBounds()
-                    .pointerInput(state.totalPages) {
+                    .pointerInput(Unit) {
+                        // On ne consomme QUE les gestes à 2 doigts (zoom)
+                        // et les gestes à 1 doigt quand on est DÉJÀ zoomé (pan)
+                        // Sinon on laisse passer à LazyColumn (scroll)
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            var pointerCount = 1
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var maxPointers = 1
+                            var startScale = scale
+                            var startTranslation = translation
+                            var totalDrag = Offset.Zero
+
                             do {
                                 val event = awaitPointerEvent()
-                                pointerCount = event.changes.count { it.pressed }
+                                val pointerCount = event.changes.count { it.pressed }
+                                maxPointers = maxOf(maxPointers, pointerCount)
+
+                                // Cas 2 doigts : zoom
                                 if (pointerCount > 1) {
                                     val zoom = event.calculateZoom()
                                     val pan = event.calculatePan()
                                     val centroid = event.calculateCentroid(useCurrent = true)
-                                    val newScale = (scale * zoom).coerceIn(1f, 5f)
-                                    val ratio = newScale / scale
+                                    val newScale = (startScale * zoom).coerceIn(1f, 5f)
+                                    val ratio = newScale / startScale
                                     val cx = size.width / 2f
                                     val cy = size.height / 2f
 
                                     var newTranslation = Offset(
-                                        x = translation.x * ratio + (centroid.x - cx) * (1f - ratio) + pan.x * ratio,
-                                        y = translation.y * ratio + (centroid.y - cy) * (1f - ratio) + pan.y * ratio
+                                        x = startTranslation.x * ratio + (centroid.x - cx) * (1f - ratio) + pan.x * ratio,
+                                        y = startTranslation.y * ratio + (centroid.y - cy) * (1f - ratio) + pan.y * ratio
                                     )
 
                                     if (newScale > 1f) {
@@ -425,11 +442,32 @@ fun PdfViewerScreen(
                                         newTranslation = Offset.Zero
                                     }
 
-                                    translation = newTranslation
                                     scale = newScale
+                                    translation = newTranslation
                                     event.changes.forEach { it.consume() }
                                 }
+                                // Cas 1 doigt quand zoomé : pan
+                                else if (pointerCount == 1 && scale > 1.05f) {
+                                    val drag = event.changes[0].positionChange()
+                                    var newTranslation = translation + drag
+                                    val maxX = (size.width * (scale - 1)) / 2f
+                                    val maxY = (size.height * (scale - 1)) / 2f
+                                    newTranslation = Offset(
+                                        x = newTranslation.x.coerceIn(-maxX, maxX),
+                                        y = newTranslation.y.coerceIn(-maxY, maxY)
+                                    )
+                                    translation = newTranslation
+                                    event.changes.forEach { it.consume() }
+                                }
+                                // Cas 1 doigt quand NON zoomé : on laisse passer (scroll)
+                                // On ne consomme pas, donc LazyColumn fait son travail
+                                totalDrag += Offset.Zero
                             } while (event.changes.any { it.pressed })
+
+                            // Détection double-tap
+                            if (maxPointers == 1) {
+                                // Géré dans un second pointerInput (detectTapGestures)
+                            }
                         }
                     }
             ) {
@@ -454,7 +492,7 @@ fun PdfViewerScreen(
                     }
                 }
 
-                if (scale > 1.05f) {
+                if (isZoomed) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -462,19 +500,37 @@ fun PdfViewerScreen(
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
                         shape = MaterialTheme.shapes.small
                     ) {
-                        Text(
-                            text = "${(scale * 100).toInt()}%",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${(scale * 100).toInt()}%",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Réinitialiser",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable {
+                                    scale = 1f
+                                    translation = Offset.Zero
+                                }
+                            )
+                        }
                     }
                 }
             }
 
             Text(
-                text = "Faites défiler  •  2 doigts = zoom",
+                text = if (isZoomed) {
+                    "1 doigt = déplacer  •  2 doigts = zoomer  •  \"Réinitialiser\" = revenir à 100%"
+                } else {
+                    "1 doigt = défiler les pages  •  2 doigts = zoomer"
+                },
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
