@@ -706,3 +706,27 @@ fun ZoomablePdfPage(
                 }
             },
         contentAlignment = Alignment.Center
+    ) {
+        state.bitmap?.let { bmp ->
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Page ${state.currentPage + 1}",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = translation.x,
+                        translationY = translation.y
+                    ),
+                contentScale = ContentScale.Fit,
+                colorFilter = if (isNightMode) {
+                    ColorFilter.colorMatrix(NightModeColorMatrix)
+                } else null
+            )
+        }
+        if (state.isLoading) {
+            CircularProgressIndicator()
+        }
+    }
+}
