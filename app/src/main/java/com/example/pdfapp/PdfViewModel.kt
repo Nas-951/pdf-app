@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class PdfUiState(
     val isLoading: Boolean = false,
@@ -17,12 +19,14 @@ data class PdfUiState(
     val currentPage: Int = 0,
     val totalPages: Int = 0,
     val bitmap: Bitmap? = null,
-    val currentUri: String? = null
+    val currentUri: String? = null,
+    val renderedWidth: Int = 0
 )
 
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val renderer = PdfRendererHelper(app)
     private val recentStore = RecentPdfStore(app)
+    private val renderMutex = Mutex()
 
     private val _uiState = MutableStateFlow(PdfUiState())
     val uiState = _uiState.asStateFlow()
@@ -38,52 +42,82 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         _recents.value = recentStore.getAll()
     }
 
-    private fun getTargetWidth(): Int {
-        val width = getApplication<Application>().resources.displayMetrics.widthPixels
-        return (width * 2).coerceAtLeast(1080) // 2x la largeur de l'écran pour la netteté
+    private fun getBaseWidth(): Int {
+        val w = getApplication<Application>().resources.displayMetrics.widthPixels
+        return (w * 2).coerceIn(1080, 2200)
+    }
+
+    private fun getHighQualityWidth(): Int {
+        val w = getApplication<Application>().resources.displayMetrics.widthPixels
+        return (w * 3.2f).toInt().coerceIn(2000, 3500)
     }
 
     fun loadPdf(uri: Uri, startPage: Int = 0) {
         viewModelScope.launch {
-            _uiState.value = PdfUiState(isLoading = true)
-            val name = getFileName(uri)
-            val ok = renderer.open(uri)
-            if (!ok) {
-                _uiState.value = PdfUiState(error = "Impossible d'ouvrir ce PDF")
-                return@launch
-            }
-            val total = renderer.pageCount
-            val page = startPage.coerceIn(0, (total - 1).coerceAtLeast(0))
-            
-            // Utilisation de la haute résolution
-            val bmp = renderer.renderPage(page, getTargetWidth())
+            renderMutex.withLock {
+                _uiState.value = PdfUiState(isLoading = true)
+                val name = getFileName(uri)
+                val ok = renderer.open(uri)
+                if (!ok) {
+                    _uiState.value = PdfUiState(error = "Impossible d'ouvrir ce PDF")
+                    return@withLock
+                }
+                val total = renderer.pageCount
+                val page = startPage.coerceIn(0, (total - 1).coerceAtLeast(0))
+                val targetWidth = getBaseWidth()
+                val bmp = renderer.renderPage(page, targetWidth)
 
-            val uriStr = uri.toString()
-            recentStore.addOrUpdate(
-                RecentPdf(
-                    uri = uriStr,
-                    fileName = name,
-                    lastPage = page,
-                    totalPages = total,
-                    lastOpened = System.currentTimeMillis()
+                val uriStr = uri.toString()
+                recentStore.addOrUpdate(
+                    RecentPdf(
+                        uri = uriStr,
+                        fileName = name,
+                        lastPage = page,
+                        totalPages = total,
+                        lastOpened = System.currentTimeMillis()
+                    )
                 )
-            )
-            refreshRecents()
+                refreshRecents()
 
-            _uiState.value = PdfUiState(
-                isLoading = false,
-                fileName = name,
-                currentPage = page,
-                totalPages = total,
-                bitmap = bmp,
-                currentUri = uriStr
-            )
+                _uiState.value = PdfUiState(
+                    isLoading = false,
+                    fileName = name,
+                    currentPage = page,
+                    totalPages = total,
+                    bitmap = bmp,
+                    currentUri = uriStr,
+                    renderedWidth = targetWidth
+                )
+            }
+        }
+    }
+
+    fun requestHighQuality() {
+        val snapshot = _uiState.value
+        if (snapshot.bitmap == null) return
+        val targetWidth = getHighQualityWidth()
+        if (snapshot.renderedWidth >= targetWidth * 0.85) return
+
+        viewModelScope.launch {
+            renderMutex.withLock {
+                val current = _uiState.value
+                if (current.bitmap == null) return@withLock
+                if (current.currentPage != snapshot.currentPage) return@withLock
+                if (current.renderedWidth >= targetWidth * 0.85) return@withLock
+
+                val bmp = renderer.renderPage(snapshot.currentPage, targetWidth)
+                if (bmp != null) {
+                    _uiState.value = _uiState.value.copy(
+                        bitmap = bmp,
+                        renderedWidth = targetWidth
+                    )
+                }
+            }
         }
     }
 
     fun resumeRecent(recent: RecentPdf) {
-        val uri = Uri.parse(recent.uri)
-        loadPdf(uri, recent.lastPage)
+        loadPdf(Uri.parse(recent.uri), recent.lastPage)
     }
 
     fun removeRecent(recent: RecentPdf) {
@@ -95,18 +129,19 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         val state = _uiState.value
         if (index < 0 || index >= state.totalPages) return
         viewModelScope.launch {
-            _uiState.value = state.copy(isLoading = true)
-            
-            // Utilisation de la haute résolution
-            val bmp = renderer.renderPage(index, getTargetWidth())
-            
-            _uiState.value = state.copy(
-                isLoading = false,
-                currentPage = index,
-                bitmap = bmp
-            )
-            state.currentUri?.let { recentStore.updateProgress(it, index) }
-            refreshRecents()
+            renderMutex.withLock {
+                _uiState.value = _uiState.value.copy(isLoading = true)
+                val targetWidth = getBaseWidth()
+                val bmp = renderer.renderPage(index, targetWidth)
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    currentPage = index,
+                    bitmap = bmp,
+                    renderedWidth = targetWidth
+                )
+                state.currentUri?.let { recentStore.updateProgress(it, index) }
+                refreshRecents()
+            }
         }
     }
 
@@ -114,9 +149,13 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     fun prevPage() = goToPage(_uiState.value.currentPage - 1)
 
     fun reset() {
-        renderer.close()
-        _uiState.value = PdfUiState()
-        refreshRecents()
+        viewModelScope.launch {
+            renderMutex.withLock {
+                renderer.close()
+                _uiState.value = PdfUiState()
+                refreshRecents()
+            }
+        }
     }
 
     private fun getFileName(uri: Uri): String {
