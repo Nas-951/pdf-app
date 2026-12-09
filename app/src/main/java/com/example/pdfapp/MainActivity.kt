@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,6 +39,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,6 +67,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -139,7 +143,9 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             onClose = viewModel::reset,
             onRequestHighQuality = viewModel::requestHighQuality,
             onToggleBookmark = viewModel::toggleBookmark,
-            onJumpToBookmark = viewModel::goToPage
+            onJumpToBookmark = viewModel::goToPage,
+            onSearch = viewModel::searchInCurrentPdf,
+            onClearSearch = viewModel::clearSearch
         )
     }
 }
@@ -267,10 +273,14 @@ fun PdfViewerScreen(
     onClose: () -> Unit,
     onRequestHighQuality: () -> Unit,
     onToggleBookmark: () -> Unit,
-    onJumpToBookmark: (Int) -> Unit
+    onJumpToBookmark: (Int) -> Unit,
+    onSearch: (String) -> Unit,
+    onClearSearch: () -> Unit
 ) {
     var isNightMode by rememberSaveable { mutableStateOf(false) }
     var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
+    var showSearchDialog by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val isCurrentBookmarked = state.currentPage in bookmarks
 
     Scaffold(
@@ -306,7 +316,6 @@ fun PdfViewerScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Barre d'outils secondaire (nuit + signet + liste)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -334,6 +343,12 @@ fun PdfViewerScreen(
                         text = "Signets (${bookmarks.size})",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
+                    )
+                }
+                TextButton(onClick = { showSearchDialog = true }) {
+                    Text(
+                        text = "🔍",
+                        fontSize = 16.sp
                     )
                 }
             }
@@ -415,6 +430,120 @@ fun PdfViewerScreen(
             }
         )
     }
+
+    if (showSearchDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showSearchDialog = false
+                onClearSearch()
+            },
+            title = { Text("Rechercher dans le PDF") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("Mot à chercher") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                onSearch(searchQuery)
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    if (state.isSearching) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Recherche en cours...",
+                            fontSize = 13.sp,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                        )
+                    } else if (state.searchResults.isNotEmpty()) {
+                        Text(
+                            "${state.searchResults.sumOf { it.occurrences }} résultat(s) sur ${state.searchResults.size} page(s)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 300.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            state.searchResults.forEach { result ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onJumpToBookmark(result.pageIndex)
+                                            showSearchDialog = false
+                                            onClearSearch()
+                                        }
+                                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Page ${result.pageIndex + 1}",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "${result.occurrences}×",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                }
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)
+                                )
+                            }
+                        }
+                    } else if (state.lastSearchQuery.isNotBlank()) {
+                        Text(
+                            "Aucun résultat pour « ${state.lastSearchQuery} »",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSearch(searchQuery)
+                    },
+                    enabled = !state.isSearching && searchQuery.isNotBlank()
+                ) {
+                    Text("Rechercher")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showSearchDialog = false
+                        onClearSearch()
+                    }
+                ) {
+                    Text("Fermer")
+                }
+            }
+        )
+    }
 }
 
 private fun computeFitSize(bitmap: Bitmap?, containerSize: IntSize): Pair<Float, Float> {
@@ -464,7 +593,6 @@ fun ZoomablePdfPage(
             .clipToBounds()
             .pointerInput(state.currentPage, state.totalPages, state.bitmap) {
                 var lastTapTime = 0L
-                var lastTapPos = Offset.Zero
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -573,33 +701,8 @@ fun ZoomablePdfPage(
                             lastTapTime = 0L
                         } else {
                             lastTapTime = upTime
-                            lastTapPos = downPos
                         }
                     }
                 }
             },
         contentAlignment = Alignment.Center
-    ) {
-        state.bitmap?.let { bmp ->
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = "Page ${state.currentPage + 1}",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer(
-                        scaleX = scale,
-                        scaleY = scale,
-                        translationX = translation.x,
-                        translationY = translation.y
-                    ),
-                contentScale = ContentScale.Fit,
-                colorFilter = if (isNightMode) {
-                    ColorFilter.colorMatrix(NightModeColorMatrix)
-                } else null
-            )
-        }
-        if (state.isLoading) {
-            CircularProgressIndicator()
-        }
-    }
-}
