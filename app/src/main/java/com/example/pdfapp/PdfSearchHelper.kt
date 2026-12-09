@@ -22,33 +22,41 @@ class PdfSearchHelper(private val context: Context) {
             var document: PDDocument? = null
 
             try {
-                document = context.contentResolver.openInputStream(uri)?.use { input ->
-                    PDDocument.load(input)
-                } ?: return@withContext emptyList()
+                // Ouverture sécurisée du document
+                val inputStream = context.contentResolver.openInputStream(uri)
+                if (inputStream != null) {
+                    document = PDDocument.load(inputStream)
+                    inputStream.close()
+                }
 
-                val stripper = PDFTextStripper()
-                val totalPages = document.numberOfPages
+                if (document != null) {
+                    val stripper = PDFTextStripper()
+                    val totalPages = document.numberOfPages
 
-                for (p in 1..totalPages) {
-                    stripper.startPage = p
-                    stripper.endPage = p
-                    val pageText = stripper.getText(document)
-                    
-                    if (pageText.isNotBlank()) {
-                        // Compte les occurrences (insensible à la casse)
-                        var count = 0
-                        var idx = pageText.indexOf(query, ignoreCase = true)
-                        while (idx >= 0) {
-                            count++
-                            idx = pageText.indexOf(query, idx + 1, ignoreCase = true)
-                        }
-                        if (count > 0) {
-                            results.add(SearchResult(pageIndex = p - 1, occurrences = count))
+                    for (p in 1..totalPages) {
+                        try {
+                            stripper.startPage = p
+                            stripper.endPage = p
+                            val pageText = stripper.getText(document)
+                            
+                            if (pageText.isNotBlank()) {
+                                var count = 0
+                                var idx = pageText.indexOf(query, ignoreCase = true)
+                                while (idx >= 0) {
+                                    count++
+                                    idx = pageText.indexOf(query, idx + 1, ignoreCase = true)
+                                }
+                                if (count > 0) {
+                                    results.add(SearchResult(pageIndex = p - 1, occurrences = count))
+                                }
+                            }
+                        } catch (e: Exception) {
+                            // Si une page plante, on l'ignore et on continue avec la suivante
                         }
                     }
                 }
             } catch (e: Exception) {
-                // Erreur silencieuse (PDF corrompu, protégé, etc.)
+                // Erreur globale silencieuse
             } finally {
                 try { document?.close() } catch (_: Exception) {}
             }
