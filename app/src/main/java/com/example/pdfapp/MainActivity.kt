@@ -53,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,6 +69,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -84,7 +86,6 @@ import com.example.pdfapp.ui.theme.PdfAppTheme
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -296,10 +297,9 @@ fun PdfViewerScreen(
 
     var scale by remember { mutableFloatStateOf(1f) }
     var translation by remember { mutableStateOf(Offset.Zero) }
-
+    var lastTapTime by remember { mutableLongStateOf(0L) }
     val isZoomed = scale > 1.05f
 
-    // Suivi de la page visible
     LaunchedEffect(listState, state.totalPages) {
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
@@ -310,7 +310,6 @@ fun PdfViewerScreen(
             }
     }
 
-    // Pré-chargement des pages
     LaunchedEffect(listState, state.totalPages, state.pageCache.size) {
         snapshotFlow {
             val first = listState.firstVisibleItemIndex
@@ -394,41 +393,41 @@ fun PdfViewerScreen(
                 }
             }
 
-            // ZONE DE SCROLL AVEC ZOOM
+            // ZONE DE SCROLL AVEC ZOOM (PRIORITÉ INITIALE SUR LazyColumn)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clipToBounds()
                     .pointerInput(Unit) {
-                        // On ne consomme QUE les gestes à 2 doigts (zoom)
-                        // et les gestes à 1 doigt quand on est DÉJÀ zoomé (pan)
-                        // Sinon on laisse passer à LazyColumn (scroll)
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial
+                            )
+                            val downTime = System.currentTimeMillis()
+                            val downPos = down.position
+
                             var maxPointers = 1
-                            var startScale = scale
-                            var startTranslation = translation
-                            var totalDrag = Offset.Zero
 
                             do {
-                                val event = awaitPointerEvent()
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val pointerCount = event.changes.count { it.pressed }
                                 maxPointers = maxOf(maxPointers, pointerCount)
 
-                                // Cas 2 doigts : zoom
+                                // 2 doigts : ZOOM
                                 if (pointerCount > 1) {
                                     val zoom = event.calculateZoom()
                                     val pan = event.calculatePan()
                                     val centroid = event.calculateCentroid(useCurrent = true)
-                                    val newScale = (startScale * zoom).coerceIn(1f, 5f)
-                                    val ratio = newScale / startScale
+                                    val newScale = (scale * zoom).coerceIn(1f, 5f)
+                                    val ratio = newScale / scale
                                     val cx = size.width / 2f
                                     val cy = size.height / 2f
 
                                     var newTranslation = Offset(
-                                        x = startTranslation.x * ratio + (centroid.x - cx) * (1f - ratio) + pan.x * ratio,
-                                        y = startTranslation.y * ratio + (centroid.y - cy) * (1f - ratio) + pan.y * ratio
+                                        x = translation.x * ratio + (centroid.x - cx) * (1f - ratio) + pan.x * ratio,
+                                        y = translation.y * ratio + (centroid.y - cy) * (1f - ratio) + pan.y * ratio
                                     )
 
                                     if (newScale > 1f) {
@@ -446,7 +445,7 @@ fun PdfViewerScreen(
                                     translation = newTranslation
                                     event.changes.forEach { it.consume() }
                                 }
-                                // Cas 1 doigt quand zoomé : pan
+                                // 1 doigt zoomé : PAN
                                 else if (pointerCount == 1 && scale > 1.05f) {
                                     val drag = event.changes[0].positionChange()
                                     var newTranslation = translation + drag
@@ -459,14 +458,40 @@ fun PdfViewerScreen(
                                     translation = newTranslation
                                     event.changes.forEach { it.consume() }
                                 }
-                                // Cas 1 doigt quand NON zoomé : on laisse passer (scroll)
-                                // On ne consomme pas, donc LazyColumn fait son travail
-                                totalDrag += Offset.Zero
+                                // 1 doigt non zoomé : on NE consomme PAS, LazyColumn scrolle
                             } while (event.changes.any { it.pressed })
 
-                            // Détection double-tap
-                            if (maxPointers == 1) {
-                                // Géré dans un second pointerInput (detectTapGestures)
+                            // DÉTECTION DU DOUBLE-TAP (manuel)
+                            val upTime = System.currentTimeMillis()
+                            val duration = upTime - downTime
+                            if (maxPointers == 1 && duration < 300) {
+                                if (upTime - lastTapTime < 350) {
+                                    val cx = size.width / 2f
+                                    val cy = size.height / 2f
+                                    if (scale > 1.05f) {
+                                        // Dézoom
+                                        scale = 1f
+                                        translation = Offset.Zero
+                                    } else {
+                                        // Zoom à 2.5x centré sur le tap
+                                        val targetScale = 2.5f
+                                        var newTrans = Offset(
+                                            x = (downPos.x - cx) * (1f - targetScale),
+                                            y = (downPos.y - cy) * (1f - targetScale)
+                                        )
+                                        val maxX = (size.width * (targetScale - 1)) / 2f
+                                        val maxY = (size.height * (targetScale - 1)) / 2f
+                                        newTrans = Offset(
+                                            x = newTrans.x.coerceIn(-maxX, maxX),
+                                            y = newTrans.y.coerceIn(-maxY, maxY)
+                                        )
+                                        scale = targetScale
+                                        translation = newTrans
+                                    }
+                                    lastTapTime = 0L
+                                } else {
+                                    lastTapTime = upTime
+                                }
                             }
                         }
                     }
@@ -527,9 +552,9 @@ fun PdfViewerScreen(
 
             Text(
                 text = if (isZoomed) {
-                    "1 doigt = déplacer  •  2 doigts = zoomer  •  \"Réinitialiser\" = revenir à 100%"
+                    "1 doigt = déplacer  •  2 doigts = zoomer  •  double-tap = 100%"
                 } else {
-                    "1 doigt = défiler les pages  •  2 doigts = zoomer"
+                    "1 doigt = défiler  •  2 doigts ou double-tap = zoomer"
                 },
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center,
