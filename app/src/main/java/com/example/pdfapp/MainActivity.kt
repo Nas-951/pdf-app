@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -555,32 +556,42 @@ fun PdfViewerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // ✅ BOUTON NUIT AVEC COULEUR DYNAMIQUE
-                TextButton(
+                // ✅ BOUTON NUIT PERSONNALISÉ (Surface pour garantir le fond coloré)
+                Surface(
                     onClick = { isNightMode = !isNightMode },
-                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
-                        containerColor = if (isNightMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else androidx.compose.ui.graphics.Color.Transparent,
-                        contentColor = if (isNightMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
-                    )
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (isNightMode) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
+                    contentColor = if (isNightMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
+                    border = if (isNightMode) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f))
                 ) {
                     Text(
                         text = if (isNightMode) "☀️ Jour" else "🌙 Nuit",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-                
-                TextButton(onClick = onToggleBookmark) {
+
+                // ✅ BOUTON SIGNET PERSONNALISÉ
+                Surface(
+                    onClick = onToggleBookmark,
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f) else androidx.compose.ui.graphics.Color.Transparent,
+                    contentColor = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground,
+                    border = if (isCurrentBookmarked) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f))
+                ) {
                     Text(
                         text = if (isCurrentBookmarked) "★ Page" else "☆ Page",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
+
                 TextButton(onClick = { showBookmarksDialog = true }) {
                     Text(
                         text = "Signets (${bookmarks.size})",
@@ -588,13 +599,14 @@ fun PdfViewerScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+                
                 TextButton(onClick = { showSearchDialog = true }) {
                     Text(text = "🔍", fontSize = 16.sp)
                 }
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                // ✅ FORCE LA RECRÉATION DE LA VUE PDF QUAND LE MODE NUIT CHANGE
+                // ✅ LA CLÉ FORCE LA RECRÉATION DE LA VUE POUR APPLIQUER LE MODE NUIT
                 androidx.compose.runtime.key(isNightMode) {
                     PdfAndroidView(
                         uri = state.currentUri!!,
@@ -783,6 +795,8 @@ fun PdfAndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             PDFView(context, null).apply {
+                // ✅ ON APPLIQUE LE MODE NUIT AVANT DE CHARGER LE PDF
+                setNightMode(isNightMode) 
                 fromUri(Uri.parse(uri))
                     .defaultPage(currentPage)
                     .enableSwipe(true)
