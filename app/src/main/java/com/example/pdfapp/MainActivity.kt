@@ -71,6 +71,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -493,6 +494,14 @@ fun PdfViewerScreen(
     val ttsHelper = remember { TtsHelper(context) }
     var isSpeaking by remember { mutableStateOf(false) }
 
+    // ✅ CORRECTION : Arrête le TTS si on change de page
+    LaunchedEffect(state.currentPage) {
+        if (isSpeaking) {
+            ttsHelper.stop()
+            isSpeaking = false
+        }
+    }
+
     DisposableEffect(ttsHelper) {
         onDispose {
             ttsHelper.shutdown()
@@ -600,7 +609,6 @@ fun PdfViewerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         
-                        // ✅ BOUTON TTS (Play/Stop) DÉPLACÉ ICI
                         IconButton(onClick = {
                             if (isSpeaking) {
                                 ttsHelper.stop()
