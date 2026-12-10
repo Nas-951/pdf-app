@@ -68,6 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -77,8 +78,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pdfapp.ui.theme.PdfAppTheme
 import com.github.barteksc.pdfviewer.PDFView
@@ -97,7 +99,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
-        // Correction : Force la barre de navigation du téléphone à être noire avec des icônes claires
         enableEdgeToEdge(
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
         )
@@ -181,6 +182,15 @@ fun HomeScreen(
     onRemoveRecent: (RecentPdf) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val view = LocalView.current
+    val window = (view.context as Activity).window
+
+    // On remet les icônes de navigation en blanc (mode sombre) quand on est sur l'accueil
+    DisposableEffect(Unit) {
+        val insetsController = WindowCompat.getInsetsController(window, view)
+        insetsController.isAppearanceLightNavigationBars = false
+        onDispose { }
+    }
 
     Scaffold(
         topBar = {
@@ -438,6 +448,26 @@ fun PdfViewerScreen(
     val isCurrentBookmarked = state.currentPage in bookmarks
     
     var pdfView by remember { mutableStateOf<PDFView?>(null) }
+    val view = LocalView.current
+    val window = (view.context as Activity).window
+
+    // ✅ GESTION DYNAMIQUE DES BOUTONS DU TÉLÉPHONE
+    DisposableEffect(isNightMode) {
+        val insetsController = WindowCompat.getInsetsController(window, view)
+        
+        if (isNightMode) {
+            // PDF Noir -> Boutons Blancs (Clairs)
+            insetsController.isAppearanceLightNavigationBars = false
+        } else {
+            // PDF Blanc -> Boutons Noirs (Sombres) pour bien les voir
+            insetsController.isAppearanceLightNavigationBars = true
+        }
+        
+        onDispose {
+            // Quand on quitte le lecteur, on remet les boutons en blanc (pour l'accueil sombre)
+            insetsController.isAppearanceLightNavigationBars = false
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -469,7 +499,7 @@ fun PdfViewerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding() // S'assure que le contenu ne passe pas sous la barre de navigation
+                .navigationBarsPadding()
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -505,11 +535,11 @@ fun PdfViewerScreen(
                     onViewCreated = { pdfView = it }
                 )
 
-                // ✅ OPTION 1 : Barre d'outils flottante centrée en bas
+                // ✅ Barre d'outils flottante centrée en bas
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 16.dp), // Un peu d'espace au-dessus de la barre du téléphone
+                        .padding(bottom = 16.dp),
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
                     tonalElevation = 8.dp
@@ -519,7 +549,6 @@ fun PdfViewerScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Zoom -
                         IconButton(
                             onClick = { 
                                 val currentZoom = pdfView?.zoom ?: 1f
@@ -530,7 +559,6 @@ fun PdfViewerScreen(
                             Icon(Icons.Default.Remove, contentDescription = "Zoom arrière", tint = MaterialTheme.colorScheme.onSurface)
                         }
                         
-                        // Zoom +
                         IconButton(
                             onClick = { 
                                 val currentZoom = pdfView?.zoom ?: 1f
@@ -541,10 +569,8 @@ fun PdfViewerScreen(
                             Icon(Icons.Default.Add, contentDescription = "Zoom avant", tint = MaterialTheme.colorScheme.primary)
                         }
 
-                        // Séparateur visuel
                         Box(modifier = Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)))
 
-                        // Page précédente
                         IconButton(
                             onClick = {
                                 val prev = state.currentPage - 1
@@ -554,7 +580,6 @@ fun PdfViewerScreen(
                             Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Page précédente", tint = MaterialTheme.colorScheme.onSurface)
                         }
 
-                        // Page suivante
                         IconButton(
                             onClick = {
                                 val next = state.currentPage + 1
