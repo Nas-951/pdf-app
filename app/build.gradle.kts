@@ -49,4 +49,5 @@ dependencies {
 
     // Pdfium pour le rendu par tuiles
     implementation("io.github.oothp:pdfium-android:1.9.5-beta01")
+    implementation("com.github.marain87:AndroidPdfViewer:3.2.8")
 }
