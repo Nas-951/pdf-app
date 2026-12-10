@@ -84,9 +84,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -565,7 +565,6 @@ fun PdfViewerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // ✅ LE BOUTON EST MAINTENANT UN FILTERCHIP (Inratable)
                 FilterChip(
                     selected = isNightMode,
                     onClick = { isNightMode = !isNightMode },
@@ -780,8 +779,8 @@ fun PdfViewerScreen(
     }
 }
 
-// ✅ LA MATRICE D'INVERSION DES COULEURS POUR LE MODE NUIT
-private val NightModeColorMatrix = ColorMatrix(
+// ✅ LA MATRICE D'INVERSION (Format Android natif)
+private val NightModeColorMatrix = android.graphics.ColorMatrix(
     floatArrayOf(
         -1f, 0f, 0f, 0f, 255f,
         0f, -1f, 0f, 0f, 255f,
@@ -789,6 +788,20 @@ private val NightModeColorMatrix = ColorMatrix(
         0f, 0f, 0f, 1f, 0f
     )
 )
+
+// ✅ EXTENSION POUR APPLIQUER LE FILTRE SUR N'IMPORTE QUEL COMPOSANT
+fun Modifier.nightModeFilter(enabled: Boolean): Modifier = if (!enabled) this else this.drawWithCache {
+    val paint = android.graphics.Paint().apply {
+        colorFilter = android.graphics.ColorMatrixColorFilter(NightModeColorMatrix)
+    }
+    onDrawWithContent {
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.saveLayer(null, paint)
+            drawContent()
+            canvas.nativeCanvas.restore()
+        }
+    }
+}
 
 @Composable
 fun PdfAndroidView(
@@ -801,14 +814,7 @@ fun PdfAndroidView(
     AndroidView(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                // ✅ APPLICATION DU FILTRE DE COULEUR (Inversion)
-                if (isNightMode) {
-                    colorFilter = ColorFilter.colorMatrix(NightModeColorMatrix)
-                } else {
-                    colorFilter = null
-                }
-            },
+            .nightModeFilter(isNightMode), // Application du filtre natif
         factory = { context ->
             PDFView(context, null).apply {
                 fromUri(Uri.parse(uri))
