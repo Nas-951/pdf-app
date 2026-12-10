@@ -494,7 +494,6 @@ fun PdfViewerScreen(
     val ttsHelper = remember { TtsHelper(context) }
     var isSpeaking by remember { mutableStateOf(false) }
 
-    // ✅ CORRECTION : Arrête le TTS si on change de page
     LaunchedEffect(state.currentPage) {
         if (isSpeaking) {
             ttsHelper.stop()
@@ -789,6 +788,7 @@ fun PdfAndroidView(
         },
         update = { view ->
             view.setNightMode(isNightMode)
+            view.invalidate() // ✅ Force le rafraîchissement de l'écran pour appliquer le mode nuit
             if (view.currentPage != currentPage) {
                 view.jumpTo(currentPage, true)
             }
