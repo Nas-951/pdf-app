@@ -44,9 +44,12 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
-    // PDFBox pour la recherche de texte et le comptage des pages
+    // ✅ NOUVEAU : Bibliothèque d'icônes Material complète
+    implementation("androidx.compose.material:material-icons-extended")
+
+    // PDFBox pour la recherche et les métadonnées
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
-    // Marain87 AndroidPdfViewer (tiled rendering, fluide comme Xodo)
+    // Marain87 AndroidPdfViewer (tiled rendering)
     implementation("com.github.marain87:AndroidPdfViewer:3.2.8")
 }
