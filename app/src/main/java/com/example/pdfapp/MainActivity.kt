@@ -13,7 +13,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +43,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
@@ -278,7 +278,6 @@ fun TabFichiers(
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { ActionCard("Afficher", Icons.Default.Description) { onOpenPdf() } }
                 item { ActionCard("Favoris", Icons.Default.Star) { onGoToFavoris() } }
-                // La carte "Reprendre" est plus logique que "Outils" ici
                 item { ActionCard("Reprendre", Icons.Default.PlayArrow) { 
                     recents.firstOrNull()?.let { onResumeRecent(it) } ?: onOpenPdf()
                 } }
@@ -421,7 +420,6 @@ fun PdfViewerScreen(
                     } 
                 },
                 actions = {
-                    // Bouton Nuit (en haut à droite)
                     Button(
                         onClick = { isNightMode = !isNightMode },
                         colors = ButtonDefaults.buttonColors(
@@ -442,81 +440,89 @@ fun PdfViewerScreen(
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding()) {
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding()) {
             
-            // ✅ 2ème LIGNE : Outils de lecture (défilable pour être sûr de tout voir)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Le PDF en plein écran
+            PdfAndroidView(
+                uri = state.currentUri!!,
+                currentPage = state.currentPage,
+                isNightMode = isNightMode,
+                onPageChanged = { page -> onJumpToPage(page) },
+                onViewCreated = { pdfView = it }
+            )
+
+            // ✅ LA BARRE FLOTTANTE DU BAS (Contient TOUS les outils)
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                tonalElevation = 8.dp
             ) {
-                // Signet actuel
-                TextButton(onClick = onToggleBookmark) {
-                    Text(text = if (isCurrentBookmarked) "★ Page" else "☆ Page", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
-                }
-                // Liste des signets
-                TextButton(onClick = { showBookmarksDialog = true }) { 
-                    Text(text = "Signets (${bookmarks.size})", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) 
-                }
-                // Recherche
-                TextButton(onClick = { showSearchDialog = true }) { 
-                    Text(text = "🔍 Rechercher", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) 
-                }
-                // Bouton TTS (Écouter)
-                IconButton(onClick = {
-                    if (isSpeaking) { 
-                        ttsHelper.stop()
-                        isSpeaking = false 
-                    } else { 
-                        onExtractText { text -> 
-                            if (text.isNotBlank()) { 
-                                ttsHelper.speak(text)
-                                isSpeaking = true 
-                            } 
-                        } 
-                    }
-                }) {
-                    Icon(
-                        imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow, 
-                        contentDescription = "Écouter", 
-                        tint = if (isSpeaking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground
-                    )
-                }
-            }
-
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                PdfAndroidView(
-                    uri = state.currentUri!!,
-                    currentPage = state.currentPage,
-                    isNightMode = isNightMode,
-                    onPageChanged = { page -> onJumpToPage(page) },
-                    onViewCreated = { pdfView = it }
-                )
-
-                // ✅ BARRE FLOTTANTE EN BAS : Zoom et Navigation
-                Surface(
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                    tonalElevation = 8.dp
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { val z = pdfView?.zoom ?: 1f; pdfView?.zoomWithAnimation((z / 1.5f).coerceAtLeast(1f)) }) { 
-                            Icon(Icons.Default.Remove, contentDescription = "Zoom arrière", tint = MaterialTheme.colorScheme.onSurface) 
+                    // 1. Écouter (TTS)
+                    IconButton(onClick = {
+                        if (isSpeaking) { 
+                            ttsHelper.stop()
+                            isSpeaking = false 
+                        } else { 
+                            onExtractText { text -> 
+                                if (text.isNotBlank()) { 
+                                    ttsHelper.speak(text)
+                                    isSpeaking = true 
+                                } 
+                            } 
                         }
-                        IconButton(onClick = { val z = pdfView?.zoom ?: 1f; pdfView?.zoomWithAnimation((z * 1.5f).coerceAtMost(5f)) }) { 
-                            Icon(Icons.Default.Add, contentDescription = "Zoom avant", tint = MaterialTheme.colorScheme.primary) 
-                        }
-                        Box(modifier = Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)))
-                        IconButton(onClick = { val p = state.currentPage - 1; if (p >= 0) pdfView?.jumpTo(p, true) }) { 
-                            Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Page précédente", tint = MaterialTheme.colorScheme.onSurface) 
-                        }
-                        IconButton(onClick = { val n = state.currentPage + 1; if (n < state.totalPages) pdfView?.jumpTo(n, true) }) { 
-                            Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Page suivante", tint = MaterialTheme.colorScheme.onSurface) 
-                        }
+                    }) {
+                        Icon(
+                            imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow, 
+                            contentDescription = "Écouter", 
+                            tint = if (isSpeaking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    // 2. Signet actuel
+                    IconButton(onClick = onToggleBookmark) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = "Signet",
+                            tint = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    // 3. Liste des signets
+                    IconButton(onClick = { showBookmarksDialog = true }) {
+                        Icon(Icons.Default.List, contentDescription = "Liste des signets", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+
+                    // 4. Recherche
+                    IconButton(onClick = { showSearchDialog = true }) {
+                        Icon(Icons.Default.Search, contentDescription = "Rechercher", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+
+                    // Séparateur
+                    Box(modifier = Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)))
+
+                    // 5 & 6. Zoom
+                    IconButton(onClick = { val z = pdfView?.zoom ?: 1f; pdfView?.zoomWithAnimation((z / 1.5f).coerceAtLeast(1f)) }) { 
+                        Icon(Icons.Default.Remove, contentDescription = "Zoom arrière", tint = MaterialTheme.colorScheme.onSurface) 
+                    }
+                    IconButton(onClick = { val z = pdfView?.zoom ?: 1f; pdfView?.zoomWithAnimation((z * 1.5f).coerceAtMost(5f)) }) { 
+                        Icon(Icons.Default.Add, contentDescription = "Zoom avant", tint = MaterialTheme.colorScheme.primary) 
+                    }
+
+                    // Séparateur
+                    Box(modifier = Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)))
+
+                    // 7 & 8. Navigation
+                    IconButton(onClick = { val p = state.currentPage - 1; if (p >= 0) pdfView?.jumpTo(p, true) }) { 
+                        Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Page précédente", tint = MaterialTheme.colorScheme.onSurface) 
+                    }
+                    IconButton(onClick = { val n = state.currentPage + 1; if (n < state.totalPages) pdfView?.jumpTo(n, true) }) { 
+                        Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Page suivante", tint = MaterialTheme.colorScheme.onSurface) 
                     }
                 }
             }
