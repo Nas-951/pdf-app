@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
@@ -381,7 +382,7 @@ fun PdfViewerScreen(
     var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
     var showSearchDialog by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var showMenu by remember { mutableStateOf(false) } // Pour le menu 3 petits points
+    var showMenu by remember { mutableStateOf(false) }
     val isCurrentBookmarked = state.currentPage in bookmarks
     var pdfView by remember { mutableStateOf<PDFView?>(null) }
 
@@ -458,14 +459,14 @@ fun PdfViewerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
-                    .fillMaxWidth(0.9f), // Prend 90% de la largeur pour bien s'aérer
+                    .fillMaxWidth(0.9f),
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
                 tonalElevation = 8.dp
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly, // Espace les éléments de façon égale
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // GROUPE ZOOM
@@ -507,7 +508,7 @@ fun PdfViewerScreen(
                             // Option Liste signets
                             DropdownMenuItem(
                                 text = { Text("Voir les signets (${bookmarks.size})") },
-                                leadingIcon = { Icon(Icons.Default.List, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
+                                leadingIcon = { Icon(Icons.Default.Menu, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
                                 onClick = { showMenu = false; showBookmarksDialog = true }
                             )
                             // Option Rechercher
