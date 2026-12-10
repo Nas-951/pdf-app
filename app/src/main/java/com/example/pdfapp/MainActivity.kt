@@ -7,33 +7,48 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ModeNight
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -41,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,7 +71,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -70,6 +85,10 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        // Active le mode "Edge-to-Edge" pour voir les boutons du téléphone
+        enableEdgeToEdge()
+        
         PDFBoxResourceLoader.init(applicationContext)
         setContent {
             PdfAppTheme {
@@ -138,6 +157,7 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     isLoading: Boolean,
@@ -147,55 +167,90 @@ fun HomeScreen(
     onResumeRecent: (RecentPdf) -> Unit,
     onRemoveRecent: (RecentPdf) -> Unit
 ) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp)
-    ) {
-        item {
-            Spacer(Modifier.height(40.dp))
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { 
+                    Text("Nas PDF", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = MaterialTheme.colorScheme.primary) 
+                },
+                actions = {
+                    IconButton(onClick = { /* Future fonction recherche */ }) {
+                        Icon(Icons.Default.Search, contentDescription = "Rechercher", tint = MaterialTheme.colorScheme.onBackground)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                modifier = Modifier.statusBarsPadding()
+            )
+        },
+        floatingActionButton = {
+            // Le bouton "+" avec notre Orange
+            FloatingActionButton(
+                onClick = onOpenPdf,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier
+                    .size(64.dp)
+                    .navigationBarsPadding() // Évite le chevauchement avec les boutons du téléphone
             ) {
+                Icon(Icons.Default.Add, contentDescription = "Ouvrir un PDF", modifier = Modifier.size(32.dp))
+            }
+        },
+        floatingActionButtonPosition = FabPosition.Center,
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            item {
                 Text(
-                    text = "PDF App",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+                    text = "Choisi pour vous",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                 )
-                Spacer(Modifier.height(24.dp))
-                if (isLoading) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                } else {
-                    Button(
-                        onClick = onOpenPdf,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.tertiary
-                        )
-                    ) {
-                        Text("Ouvrir un PDF", fontSize = 18.sp)
+            }
+
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        ActionCard("Afficher", Icons.Default.Description) { onOpenPdf() }
+                    }
+                    item {
+                        ActionCard("Signets", Icons.Default.Star) { /* Future action */ }
+                    }
+                    item {
+                        ActionCard("Mode Nuit", Icons.Default.ModeNight) { /* Future action */ }
                     }
                 }
-                error?.let {
-                    Spacer(Modifier.height(12.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error)
-                }
-                Spacer(Modifier.height(32.dp))
+                Spacer(Modifier.height(24.dp))
             }
-        }
 
-        if (recents.isNotEmpty()) {
             item {
                 Text(
                     text = "PDF récents",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
+
+            if (recents.isEmpty() && !isLoading) {
+                item {
+                    Text(
+                        "Aucun fichier récent.",
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+
             items(recents, key = { it.uri }) { recent ->
                 RecentItemRow(
                     recent = recent,
@@ -206,9 +261,63 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)
                 )
             }
+
+            item { Spacer(Modifier.height(100.dp)) }
         }
 
-        item { Spacer(Modifier.height(24.dp)) }
+        if (isLoading) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+        }
+
+        error?.let {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Text(
+                    text = it, 
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(16.dp).background(Color.Black, RoundedCornerShape(8.dp)).padding(8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ActionCard(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .size(width = 120.dp, height = 120.dp)
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondary
+        ),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = MaterialTheme.colorScheme.primary, // Icône en Orange
+                modifier = Modifier.size(36.dp)
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = title,
+                color = MaterialTheme.colorScheme.onSecondary,
+                fontWeight = FontWeight.Medium
+            )
+        }
     }
 }
 
@@ -222,9 +331,18 @@ fun RecentItemRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .background(MaterialTheme.colorScheme.secondary, RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        }
+        Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = recent.fileName,
@@ -240,13 +358,8 @@ fun RecentItemRow(
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
             )
         }
-        TextButton(onClick = onRemove) {
-            Text(
-                text = "×",
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.tertiary
-            )
+        IconButton(onClick = onRemove) {
+            Text("×", fontSize = 24.sp, color = MaterialTheme.colorScheme.tertiary)
         }
     }
 }
@@ -292,16 +405,22 @@ fun PdfViewerScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(end = 12.dp)
                     )
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                modifier = Modifier.statusBarsPadding()
             )
-        }
+        },
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                // Ajout d'un padding pour la barre de navigation du téléphone
+                .navigationBarsPadding() 
         ) {
-            // Barre d'outils secondaire
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -336,7 +455,6 @@ fun PdfViewerScreen(
                 }
             }
 
-            // Zone d'affichage du PDF via Marain87
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 PdfAndroidView(
                     uri = state.currentUri!!,
@@ -345,17 +463,8 @@ fun PdfViewerScreen(
                     onPageChanged = { page -> onJumpToPage(page) }
                 )
             }
-
-            // Texte d'aide
-            Text(
-                text = "Pincez pour zoomer  •  Glissez pour faire défiler",
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            )
+            
+            // Le texte d'aide a été supprimé ici.
         }
     }
 
@@ -447,7 +556,7 @@ fun PdfViewerScreen(
                             "Recherche en cours...",
                             fontSize = 13.sp,
                             modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
                         )
                     } else if (state.searchResults.isNotEmpty()) {
@@ -534,7 +643,6 @@ fun PdfAndroidView(
 ) {
     val pdfViewRef = remember { mutableStateOf<PDFView?>(null) }
 
-    // Force le saut à la page quand on clique sur un signet ou une recherche
     LaunchedEffect(currentPage) {
         val view = pdfViewRef.value
         if (view != null && view.currentPage != currentPage) {
