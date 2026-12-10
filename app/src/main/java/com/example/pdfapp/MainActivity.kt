@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +43,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.ModeNight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
@@ -56,6 +56,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,6 +84,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -560,37 +565,32 @@ fun PdfViewerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // ✅ BOUTON NUIT PERSONNALISÉ (Surface pour garantir le fond coloré)
-                Surface(
+                // ✅ LE BOUTON EST MAINTENANT UN FILTERCHIP (Inratable)
+                FilterChip(
+                    selected = isNightMode,
                     onClick = { isNightMode = !isNightMode },
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isNightMode) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
-                    contentColor = if (isNightMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
-                    border = if (isNightMode) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f))
-                ) {
-                    Text(
-                        text = if (isNightMode) "☀️ Jour" else "🌙 Nuit",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                    label = { Text(if (isNightMode) "Jour" else "Nuit") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isNightMode) Icons.Default.LightMode else Icons.Default.ModeNight,
+                            contentDescription = "Mode Nuit",
+                            modifier = Modifier.size(FilterChipDefaults.IconSize)
+                        )
+                    }
+                )
 
-                // ✅ BOUTON SIGNET PERSONNALISÉ
-                Surface(
+                FilterChip(
+                    selected = isCurrentBookmarked,
                     onClick = onToggleBookmark,
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.2f) else androidx.compose.ui.graphics.Color.Transparent,
-                    contentColor = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground,
-                    border = if (isCurrentBookmarked) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f))
-                ) {
-                    Text(
-                        text = if (isCurrentBookmarked) "★ Page" else "☆ Page",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                    label = { Text("Page") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = "Signet",
+                            modifier = Modifier.size(FilterChipDefaults.IconSize)
+                        )
+                    }
+                )
 
                 TextButton(onClick = { showBookmarksDialog = true }) {
                     Text(
@@ -606,16 +606,13 @@ fun PdfViewerScreen(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                // ✅ LA CLÉ FORCE LA RECRÉATION DE LA VUE POUR APPLIQUER LE MODE NUIT
-                androidx.compose.runtime.key(isNightMode) {
-                    PdfAndroidView(
-                        uri = state.currentUri!!,
-                        currentPage = state.currentPage,
-                        isNightMode = isNightMode,
-                        onPageChanged = { page -> onJumpToPage(page) },
-                        onViewCreated = { pdfView = it }
-                    )
-                }
+                PdfAndroidView(
+                    uri = state.currentUri!!,
+                    currentPage = state.currentPage,
+                    isNightMode = isNightMode,
+                    onPageChanged = { page -> onJumpToPage(page) },
+                    onViewCreated = { pdfView = it }
+                )
 
                 Surface(
                     modifier = Modifier
@@ -783,6 +780,16 @@ fun PdfViewerScreen(
     }
 }
 
+// ✅ LA MATRICE D'INVERSION DES COULEURS POUR LE MODE NUIT
+private val NightModeColorMatrix = ColorMatrix(
+    floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f,
+        0f, -1f, 0f, 0f, 255f,
+        0f, 0f, -1f, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f
+    )
+)
+
 @Composable
 fun PdfAndroidView(
     uri: String,
@@ -792,11 +799,18 @@ fun PdfAndroidView(
     onViewCreated: (PDFView) -> Unit
 ) {
     AndroidView(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                // ✅ APPLICATION DU FILTRE DE COULEUR (Inversion)
+                if (isNightMode) {
+                    colorFilter = ColorFilter.colorMatrix(NightModeColorMatrix)
+                } else {
+                    colorFilter = null
+                }
+            },
         factory = { context ->
             PDFView(context, null).apply {
-                // ✅ ON APPLIQUE LE MODE NUIT AVANT DE CHARGER LE PDF
-                setNightMode(isNightMode) 
                 fromUri(Uri.parse(uri))
                     .defaultPage(currentPage)
                     .enableSwipe(true)
@@ -812,8 +826,6 @@ fun PdfAndroidView(
             }
         },
         update = { view ->
-            view.setNightMode(isNightMode)
-            view.invalidate()
             if (view.currentPage != currentPage) {
                 view.jumpTo(currentPage, true)
             }
