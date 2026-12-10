@@ -44,10 +44,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
-    // PDFBox pour la recherche de texte
+    // PDFBox pour la recherche de texte et le comptage des pages
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
-    // Pdfium pour le rendu par tuiles
-    implementation("io.github.oothp:pdfium-android:1.9.5-beta01")
+    // Marain87 AndroidPdfViewer (tiled rendering, fluide comme Xodo)
     implementation("com.github.marain87:AndroidPdfViewer:3.2.8")
 }
