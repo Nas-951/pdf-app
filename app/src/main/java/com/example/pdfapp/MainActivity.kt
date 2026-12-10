@@ -13,7 +13,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -548,7 +547,6 @@ fun PdfViewerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -577,26 +575,6 @@ fun PdfViewerScreen(
                 TextButton(onClick = { showSearchDialog = true }) {
                     Text(text = "🔍", fontSize = 16.sp)
                 }
-
-                IconButton(onClick = {
-                    if (isSpeaking) {
-                        ttsHelper.stop()
-                        isSpeaking = false
-                    } else {
-                        onExtractText { text ->
-                            if (text.isNotBlank()) {
-                                ttsHelper.speak(text)
-                                isSpeaking = true
-                            }
-                        }
-                    }
-                }) {
-                    Icon(
-                        imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow,
-                        contentDescription = "Écouter la page",
-                        tint = if (isSpeaking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground
-                    )
-                }
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -621,6 +599,30 @@ fun PdfViewerScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        
+                        // ✅ BOUTON TTS (Play/Stop) DÉPLACÉ ICI
+                        IconButton(onClick = {
+                            if (isSpeaking) {
+                                ttsHelper.stop()
+                                isSpeaking = false
+                            } else {
+                                onExtractText { text ->
+                                    if (text.isNotBlank()) {
+                                        ttsHelper.speak(text)
+                                        isSpeaking = true
+                                    }
+                                }
+                            }
+                        }) {
+                            Icon(
+                                imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                contentDescription = "Écouter la page",
+                                tint = if (isSpeaking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        
+                        Box(modifier = Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)))
+
                         IconButton(onClick = {
                             val currentZoom = pdfView?.zoom ?: 1f
                             val newZoom = (currentZoom / 1.5f).coerceAtLeast(1f)
