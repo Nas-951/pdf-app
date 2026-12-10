@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -88,12 +89,36 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    // ✅ NOUVELLE FONCTION : Extraire le texte de la page pour le TTS
+    fun extractTextForCurrentPage(onResult: (String) -> Unit) {
+        val uriStr = _uiState.value.currentUri ?: return
+        val page = _uiState.value.currentPage
+        
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                try {
+                    val inputStream = getApplication<Application>().contentResolver.openInputStream(Uri.parse(uriStr))
+                    val doc = PDDocument.load(inputStream)
+                    val stripper = PDFTextStripper()
+                    stripper.startPage = page + 1
+                    stripper.endPage = page + 1
+                    val extractedText = stripper.getText(doc)
+                    doc.close()
+                    inputStream?.close()
+                    extractedText.trim()
+                } catch (e: Exception) {
+                    ""
+                }
+            }
+            onResult(text)
+        }
+    }
+
     fun loadPdf(uri: Uri, startPage: Int = 0) {
         viewModelScope.launch {
             _uiState.value = PdfUiState(isLoading = true)
             val name = getFileName(uri)
             
-            // On utilise PdfBox uniquement pour compter les pages de manière fiable
             val total = withContext(Dispatchers.IO) {
                 try {
                     val inputStream = getApplication<Application>().contentResolver.openInputStream(uri)
