@@ -44,9 +44,11 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ModeNight
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -98,11 +100,9 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
         enableEdgeToEdge(
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
         )
-        
         PDFBoxResourceLoader.init(applicationContext)
         setContent {
             PdfAppTheme {
@@ -166,7 +166,8 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             onToggleBookmark = viewModel::toggleBookmark,
             onJumpToPage = viewModel::setCurrentPage,
             onSearch = viewModel::searchInCurrentPdf,
-            onClearSearch = viewModel::clearSearch
+            onClearSearch = viewModel::clearSearch,
+            onExtractText = viewModel::extractTextForCurrentPage
         )
     }
 }
@@ -185,7 +186,6 @@ fun HomeScreen(
     val view = LocalView.current
     val window = (view.context as Activity).window
 
-    // On remet les icônes de navigation en blanc (mode sombre) quand on est sur l'accueil
     DisposableEffect(Unit) {
         val insetsController = WindowCompat.getInsetsController(window, view)
         insetsController.isAppearanceLightNavigationBars = false
@@ -195,17 +195,17 @@ fun HomeScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { 
+                title = {
                     Text(
                         text = when(selectedTab) {
                             0 -> "Fichiers"
                             1 -> "Favoris"
                             else -> "Outils"
                         },
-                        fontWeight = FontWeight.Bold, 
-                        fontSize = 24.sp, 
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 24.sp,
                         color = if (selectedTab == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
-                    ) 
+                    )
                 },
                 actions = {
                     if (selectedTab == 0) {
@@ -283,7 +283,7 @@ fun HomeScreen(
                 contentAlignment = Alignment.BottomCenter
             ) {
                 Text(
-                    text = it, 
+                    text = it,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(16.dp).background(androidx.compose.ui.graphics.Color.Black, RoundedCornerShape(8.dp)).padding(8.dp)
                 )
@@ -351,7 +351,7 @@ fun TabFavoris(
     onResumeRecent: (RecentPdf) -> Unit
 ) {
     val favoris = recents.filter { it.lastPage > 0 }
-    
+
     if (favoris.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("Aucun favori pour le moment.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
@@ -439,32 +439,34 @@ fun PdfViewerScreen(
     onToggleBookmark: () -> Unit,
     onJumpToPage: (Int) -> Unit,
     onSearch: (String) -> Unit,
-    onClearSearch: () -> Unit
+    onClearSearch: () -> Unit,
+    onExtractText: ((String) -> Unit) -> Unit
 ) {
     var isNightMode by rememberSaveable { mutableStateOf(false) }
     var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
     var showSearchDialog by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val isCurrentBookmarked = state.currentPage in bookmarks
-    
     var pdfView by remember { mutableStateOf<PDFView?>(null) }
+
+    val context = LocalContext.current
     val view = LocalView.current
     val window = (view.context as Activity).window
 
-    // ✅ GESTION DYNAMIQUE DES BOUTONS DU TÉLÉPHONE
+    // TTS
+    val ttsHelper = remember { TtsHelper(context) }
+    var isSpeaking by remember { mutableStateOf(false) }
+
+    DisposableEffect(ttsHelper) {
+        onDispose {
+            ttsHelper.shutdown()
+        }
+    }
+
     DisposableEffect(isNightMode) {
         val insetsController = WindowCompat.getInsetsController(window, view)
-        
-        if (isNightMode) {
-            // PDF Noir -> Boutons Blancs (Clairs)
-            insetsController.isAppearanceLightNavigationBars = false
-        } else {
-            // PDF Blanc -> Boutons Noirs (Sombres) pour bien les voir
-            insetsController.isAppearanceLightNavigationBars = true
-        }
-        
+        insetsController.isAppearanceLightNavigationBars = !isNightMode
         onDispose {
-            // Quand on quitte le lecteur, on remet les boutons en blanc (pour l'accueil sombre)
             insetsController.isAppearanceLightNavigationBars = false
         }
     }
@@ -479,7 +481,7 @@ fun PdfViewerScreen(
                     )
                 },
                 navigationIcon = {
-                    TextButton(onClick = onClose) {
+                    TextButton(onClick = { ttsHelper.stop(); onClose() }) {
                         Text("Fermer", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 },
@@ -496,10 +498,7 @@ fun PdfViewerScreen(
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding()
+            modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding()
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -524,6 +523,27 @@ fun PdfViewerScreen(
                 TextButton(onClick = { showSearchDialog = true }) {
                     Text(text = "🔍", fontSize = 16.sp)
                 }
+                
+                // Bouton TTS
+                IconButton(onClick = {
+                    if (isSpeaking) {
+                        ttsHelper.stop()
+                        isSpeaking = false
+                    } else {
+                        onExtractText { text ->
+                            if (text.isNotBlank()) {
+                                ttsHelper.speak(text)
+                                isSpeaking = true
+                            }
+                        }
+                    }
+                }) {
+                    Icon(
+                        imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow,
+                        contentDescription = "Écouter la page",
+                        tint = if (isSpeaking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground
+                    )
+                }
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -535,11 +555,8 @@ fun PdfViewerScreen(
                     onViewCreated = { pdfView = it }
                 )
 
-                // ✅ Barre d'outils flottante centrée en bas
                 Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 16.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
                     shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
                     tonalElevation = 8.dp
@@ -549,43 +566,35 @@ fun PdfViewerScreen(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            onClick = { 
-                                val currentZoom = pdfView?.zoom ?: 1f
-                                val newZoom = (currentZoom / 1.5f).coerceAtLeast(1f)
-                                pdfView?.zoomWithAnimation(newZoom) 
-                            }
-                        ) {
+                        IconButton(onClick = {
+                            val currentZoom = pdfView?.zoom ?: 1f
+                            val newZoom = (currentZoom / 1.5f).coerceAtLeast(1f)
+                            pdfView?.zoomWithAnimation(newZoom)
+                        }) {
                             Icon(Icons.Default.Remove, contentDescription = "Zoom arrière", tint = MaterialTheme.colorScheme.onSurface)
                         }
                         
-                        IconButton(
-                            onClick = { 
-                                val currentZoom = pdfView?.zoom ?: 1f
-                                val newZoom = (currentZoom * 1.5f).coerceAtMost(5f)
-                                pdfView?.zoomWithAnimation(newZoom) 
-                            }
-                        ) {
+                        IconButton(onClick = {
+                            val currentZoom = pdfView?.zoom ?: 1f
+                            val newZoom = (currentZoom * 1.5f).coerceAtMost(5f)
+                            pdfView?.zoomWithAnimation(newZoom)
+                        }) {
                             Icon(Icons.Default.Add, contentDescription = "Zoom avant", tint = MaterialTheme.colorScheme.primary)
                         }
 
                         Box(modifier = Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)))
 
-                        IconButton(
-                            onClick = {
-                                val prev = state.currentPage - 1
-                                if (prev >= 0) { pdfView?.jumpTo(prev, true) }
-                            }
-                        ) {
+                        IconButton(onClick = {
+                            val prev = state.currentPage - 1
+                            if (prev >= 0) pdfView?.jumpTo(prev, true)
+                        }) {
                             Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Page précédente", tint = MaterialTheme.colorScheme.onSurface)
                         }
 
-                        IconButton(
-                            onClick = {
-                                val next = state.currentPage + 1
-                                if (next < state.totalPages) { pdfView?.jumpTo(next, true) }
-                            }
-                        ) {
+                        IconButton(onClick = {
+                            val next = state.currentPage + 1
+                            if (next < state.totalPages) pdfView?.jumpTo(next, true)
+                        }) {
                             Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Page suivante", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
