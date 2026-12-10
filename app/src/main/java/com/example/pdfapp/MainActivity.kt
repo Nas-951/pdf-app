@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -277,7 +278,10 @@ fun TabFichiers(
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { ActionCard("Afficher", Icons.Default.Description) { onOpenPdf() } }
                 item { ActionCard("Favoris", Icons.Default.Star) { onGoToFavoris() } }
-                item { ActionCard("Outils", Icons.Default.Build) { } }
+                // La carte "Reprendre" est plus logique que "Outils" ici
+                item { ActionCard("Reprendre", Icons.Default.PlayArrow) { 
+                    recents.firstOrNull()?.let { onResumeRecent(it) } ?: onOpenPdf()
+                } }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -417,6 +421,7 @@ fun PdfViewerScreen(
                     } 
                 },
                 actions = {
+                    // Bouton Nuit (en haut à droite)
                     Button(
                         onClick = { isNightMode = !isNightMode },
                         colors = ButtonDefaults.buttonColors(
@@ -438,19 +443,47 @@ fun PdfViewerScreen(
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding()) {
+            
+            // ✅ 2ème LIGNE : Outils de lecture (défilable pour être sûr de tout voir)
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Signet actuel
                 TextButton(onClick = onToggleBookmark) {
                     Text(text = if (isCurrentBookmarked) "★ Page" else "☆ Page", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
                 }
+                // Liste des signets
                 TextButton(onClick = { showBookmarksDialog = true }) { 
                     Text(text = "Signets (${bookmarks.size})", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) 
                 }
+                // Recherche
                 TextButton(onClick = { showSearchDialog = true }) { 
-                    Text(text = "🔍", fontSize = 16.sp) 
+                    Text(text = "🔍 Rechercher", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) 
+                }
+                // Bouton TTS (Écouter)
+                IconButton(onClick = {
+                    if (isSpeaking) { 
+                        ttsHelper.stop()
+                        isSpeaking = false 
+                    } else { 
+                        onExtractText { text -> 
+                            if (text.isNotBlank()) { 
+                                ttsHelper.speak(text)
+                                isSpeaking = true 
+                            } 
+                        } 
+                    }
+                }) {
+                    Icon(
+                        imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow, 
+                        contentDescription = "Écouter", 
+                        tint = if (isSpeaking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground
+                    )
                 }
             }
 
@@ -463,6 +496,7 @@ fun PdfViewerScreen(
                     onViewCreated = { pdfView = it }
                 )
 
+                // ✅ BARRE FLOTTANTE EN BAS : Zoom et Navigation
                 Surface(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
                     shape = RoundedCornerShape(24.dp),
@@ -470,22 +504,6 @@ fun PdfViewerScreen(
                     tonalElevation = 8.dp
                 ) {
                     Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = {
-                            if (isSpeaking) { 
-                                ttsHelper.stop()
-                                isSpeaking = false 
-                            } else { 
-                                onExtractText { text -> 
-                                    if (text.isNotBlank()) { 
-                                        ttsHelper.speak(text)
-                                        isSpeaking = true 
-                                    } 
-                                } 
-                            }
-                        }) {
-                            Icon(imageVector = if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow, contentDescription = "Écouter", tint = if (isSpeaking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface)
-                        }
-                        Box(modifier = Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)))
                         IconButton(onClick = { val z = pdfView?.zoom ?: 1f; pdfView?.zoomWithAnimation((z / 1.5f).coerceAtLeast(1f)) }) { 
                             Icon(Icons.Default.Remove, contentDescription = "Zoom arrière", tint = MaterialTheme.colorScheme.onSurface) 
                         }
@@ -583,7 +601,6 @@ fun PdfAndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             PDFView(context, null).apply {
-                // ✅ Plus de rendu logiciel (on récupère la fluidité)
                 fromUri(Uri.parse(uri))
                     .defaultPage(currentPage)
                     .enableSwipe(true)
