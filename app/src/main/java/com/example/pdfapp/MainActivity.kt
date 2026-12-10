@@ -495,12 +495,12 @@ fun PdfViewerScreen(
                     onViewCreated = { pdfView = it }
                 )
 
-                // ✅ BOUTONS D'ACCESSIBILITÉ CORRIGÉS
+                // ✅ BOUTONS D'ACCESSIBILITÉ PLUS DISCRETS
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(8.dp), // Marge réduite (collé au coin)
+                    verticalArrangement = Arrangement.spacedBy(8.dp), // Espacement réduit
                     horizontalAlignment = Alignment.End
                 ) {
                     // Boutons Zoom
@@ -513,7 +513,7 @@ fun PdfViewerScreen(
                             },
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier.size(48.dp) // Taille réduite
                         ) {
                             Icon(Icons.Default.Remove, contentDescription = "Zoom arrière")
                         }
@@ -525,7 +525,7 @@ fun PdfViewerScreen(
                             },
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier.size(48.dp) // Taille réduite
                         ) {
                             Icon(Icons.Default.Add, contentDescription = "Zoom avant")
                         }
@@ -540,7 +540,7 @@ fun PdfViewerScreen(
                             },
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier.size(48.dp) // Taille réduite
                         ) {
                             Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Page précédente")
                         }
@@ -551,7 +551,7 @@ fun PdfViewerScreen(
                             },
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier.size(48.dp) // Taille réduite
                         ) {
                             Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Page suivante")
                         }
