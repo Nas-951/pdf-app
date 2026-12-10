@@ -45,6 +45,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FabPosition
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,10 +87,7 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
-        // Active le mode "Edge-to-Edge" pour voir les boutons du téléphone
         enableEdgeToEdge()
-        
         PDFBoxResourceLoader.init(applicationContext)
         setContent {
             PdfAppTheme {
@@ -185,14 +184,13 @@ fun HomeScreen(
             )
         },
         floatingActionButton = {
-            // Le bouton "+" avec notre Orange
             FloatingActionButton(
                 onClick = onOpenPdf,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
                 modifier = Modifier
                     .size(64.dp)
-                    .navigationBarsPadding() // Évite le chevauchement avec les boutons du téléphone
+                    .navigationBarsPadding() 
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Ouvrir un PDF", modifier = Modifier.size(32.dp))
             }
@@ -308,7 +306,7 @@ fun ActionCard(title: String, icon: androidx.compose.ui.graphics.vector.ImageVec
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                tint = MaterialTheme.colorScheme.primary, // Icône en Orange
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(36.dp)
             )
             Spacer(Modifier.height(12.dp))
@@ -418,7 +416,6 @@ fun PdfViewerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                // Ajout d'un padding pour la barre de navigation du téléphone
                 .navigationBarsPadding() 
         ) {
             Row(
@@ -463,8 +460,6 @@ fun PdfViewerScreen(
                     onPageChanged = { page -> onJumpToPage(page) }
                 )
             }
-            
-            // Le texte d'aide a été supprimé ici.
         }
     }
 
@@ -556,7 +551,7 @@ fun PdfViewerScreen(
                             "Recherche en cours...",
                             fontSize = 13.sp,
                             modifier = Modifier.fillMaxWidth(),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
                         )
                     } else if (state.searchResults.isNotEmpty()) {
