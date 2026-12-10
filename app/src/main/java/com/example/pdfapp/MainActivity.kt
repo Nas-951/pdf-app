@@ -558,13 +558,21 @@ fun PdfViewerScreen(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = { isNightMode = !isNightMode }) {
+                // ✅ BOUTON NUIT AVEC COULEUR DYNAMIQUE
+                TextButton(
+                    onClick = { isNightMode = !isNightMode },
+                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                        containerColor = if (isNightMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else androidx.compose.ui.graphics.Color.Transparent,
+                        contentColor = if (isNightMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                    )
+                ) {
                     Text(
                         text = if (isNightMode) "☀️ Jour" else "🌙 Nuit",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+                
                 TextButton(onClick = onToggleBookmark) {
                     Text(
                         text = if (isCurrentBookmarked) "★ Page" else "☆ Page",
@@ -586,13 +594,16 @@ fun PdfViewerScreen(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                PdfAndroidView(
-                    uri = state.currentUri!!,
-                    currentPage = state.currentPage,
-                    isNightMode = isNightMode,
-                    onPageChanged = { page -> onJumpToPage(page) },
-                    onViewCreated = { pdfView = it }
-                )
+                // ✅ FORCE LA RECRÉATION DE LA VUE PDF QUAND LE MODE NUIT CHANGE
+                androidx.compose.runtime.key(isNightMode) {
+                    PdfAndroidView(
+                        uri = state.currentUri!!,
+                        currentPage = state.currentPage,
+                        isNightMode = isNightMode,
+                        onPageChanged = { page -> onJumpToPage(page) },
+                        onViewCreated = { pdfView = it }
+                    )
+                }
 
                 Surface(
                     modifier = Modifier
@@ -788,7 +799,7 @@ fun PdfAndroidView(
         },
         update = { view ->
             view.setNightMode(isNightMode)
-            view.invalidate() // ✅ Force le rafraîchissement de l'écran pour appliquer le mode nuit
+            view.invalidate()
             if (view.currentPage != currentPage) {
                 view.jumpTo(currentPage, true)
             }
