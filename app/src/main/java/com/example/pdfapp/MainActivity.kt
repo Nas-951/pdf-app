@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -67,7 +66,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -175,7 +173,6 @@ fun HomeScreen(
     onResumeRecent: (RecentPdf) -> Unit,
     onRemoveRecent: (RecentPdf) -> Unit
 ) {
-    // État pour savoir quel onglet est sélectionné (0 = Fichiers, 1 = Favoris, 2 = Outils)
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     Scaffold(
@@ -207,7 +204,6 @@ fun HomeScreen(
             )
         },
         bottomBar = {
-            // La barre de navigation en bas
             NavigationBar(
                 containerColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.navigationBarsPadding()
@@ -238,8 +234,7 @@ fun HomeScreen(
                     onClick = onOpenPdf,
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier
-                        .size(64.dp)
+                    modifier = Modifier.size(64.dp)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = "Ouvrir un PDF", modifier = Modifier.size(32.dp))
                 }
@@ -279,10 +274,6 @@ fun HomeScreen(
         }
     }
 }
-
-// ==========================================
-// CONTENU DES ONGLETS DE L'ACCUEIL
-// ==========================================
 
 @Composable
 fun TabFichiers(
@@ -333,7 +324,7 @@ fun TabFichiers(
             RecentItemRow(recent, onClick = { onResumeRecent(recent) }, onRemove = { onRemoveRecent(recent) })
             HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f))
         }
-        item { Spacer(Modifier.height(100.dp)) } // Espace pour le bouton +
+        item { Spacer(Modifier.height(100.dp)) }
     }
 }
 
@@ -342,8 +333,7 @@ fun TabFavoris(
     recents: List<RecentPdf>,
     onResumeRecent: (RecentPdf) -> Unit
 ) {
-    // Ici, on affiche les fichiers récents qui ont au moins un signet (pour l'instant on affiche tout, on affinera plus tard)
-    val favoris = recents.filter { it.lastPage > 0 } // Filtre bidon pour montrer que ça marche
+    val favoris = recents.filter { it.lastPage > 0 }
     
     if (favoris.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -423,10 +413,6 @@ fun RecentItemRow(recent: RecentPdf, onClick: () -> Unit, onRemove: () -> Unit) 
     }
 }
 
-// ==========================================
-// ÉCRAN DE LECTURE AVEC BOUTONS D'ACCESSIBILITÉ
-// ==========================================
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PdfViewerScreen(
@@ -444,7 +430,6 @@ fun PdfViewerScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val isCurrentBookmarked = state.currentPage in bookmarks
     
-    // Référence vers la vue PDF pour que les boutons puissent la contrôler
     var pdfView by remember { mutableStateOf<PDFView?>(null) }
 
     Scaffold(
@@ -476,7 +461,6 @@ fun PdfViewerScreen(
         Column(
             modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding()
         ) {
-            // Barre d'outils du haut
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -502,7 +486,6 @@ fun PdfViewerScreen(
                 }
             }
 
-            // Zone PDF avec les boutons flottants d'accessibilité
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 PdfAndroidView(
                     uri = state.currentUri!!,
@@ -512,7 +495,7 @@ fun PdfViewerScreen(
                     onViewCreated = { pdfView = it }
                 )
 
-                // ✅ BOUTONS D'ACCESSIBILITÉ FLOTTANTS (➕/➖/◀/▶)
+                // ✅ BOUTONS D'ACCESSIBILITÉ CORRIGÉS
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -523,7 +506,11 @@ fun PdfViewerScreen(
                     // Boutons Zoom
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FloatingActionButton(
-                            onClick = { pdfView?.zoomOut() },
+                            onClick = { 
+                                val currentZoom = pdfView?.zoom ?: 1f
+                                val newZoom = (currentZoom / 1.5f).coerceAtLeast(1f)
+                                pdfView?.zoomWithAnimation(newZoom) 
+                            },
                             containerColor = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(56.dp)
@@ -531,7 +518,11 @@ fun PdfViewerScreen(
                             Icon(Icons.Default.Remove, contentDescription = "Zoom arrière")
                         }
                         FloatingActionButton(
-                            onClick = { pdfView?.zoomIn() },
+                            onClick = { 
+                                val currentZoom = pdfView?.zoom ?: 1f
+                                val newZoom = (currentZoom * 1.5f).coerceAtMost(5f)
+                                pdfView?.zoomWithAnimation(newZoom) 
+                            },
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(56.dp)
@@ -570,7 +561,6 @@ fun PdfViewerScreen(
         }
     }
 
-    // DIALOGUES (Signets & Recherche)
     if (showBookmarksDialog) {
         AlertDialog(
             onDismissRequest = { showBookmarksDialog = false },
@@ -686,7 +676,6 @@ fun PdfAndroidView(
         },
         update = { view ->
             view.setNightMode(isNightMode)
-            // Synchronisation si on clique sur un signet
             if (view.currentPage != currentPage) {
                 view.jumpTo(currentPage, true)
             }
