@@ -5,7 +5,6 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
-import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.ModeNight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
@@ -244,7 +242,7 @@ fun HomeScreen(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (selectedTab) {
-                0 -> TabFichiers(recents, onOpenPdf, onResumeRecent, onRemoveRecent, isLoading)
+                0 -> TabFichiers(recents, onOpenPdf, onResumeRecent, onRemoveRecent, isLoading, onGoToFavoris = { selectedTab = 1 })
                 1 -> TabFavoris(recents, onResumeRecent)
                 2 -> TabOutils()
             }
@@ -268,7 +266,8 @@ fun TabFichiers(
     onOpenPdf: () -> Unit, 
     onResumeRecent: (RecentPdf) -> Unit, 
     onRemoveRecent: (RecentPdf) -> Unit, 
-    isLoading: Boolean
+    isLoading: Boolean,
+    onGoToFavoris: () -> Unit
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item { 
@@ -277,8 +276,8 @@ fun TabFichiers(
         item {
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { ActionCard("Afficher", Icons.Default.Description) { onOpenPdf() } }
-                item { ActionCard("Signets", Icons.Default.Star) { } }
-                item { ActionCard("Mode Nuit", Icons.Default.ModeNight) { } }
+                item { ActionCard("Favoris", Icons.Default.Star) { onGoToFavoris() } }
+                item { ActionCard("Outils", Icons.Default.Build) { } }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -418,7 +417,6 @@ fun PdfViewerScreen(
                     } 
                 },
                 actions = {
-                    // ✅ LE BOUTON EST ICI (Barre du haut, bouton standard)
                     Button(
                         onClick = { isNightMode = !isNightMode },
                         colors = ButtonDefaults.buttonColors(
@@ -457,16 +455,13 @@ fun PdfViewerScreen(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                // On force la recréation de la vue
-                androidx.compose.runtime.key(isNightMode) {
-                    PdfAndroidView(
-                        uri = state.currentUri!!,
-                        currentPage = state.currentPage,
-                        isNightMode = isNightMode,
-                        onPageChanged = { page -> onJumpToPage(page) },
-                        onViewCreated = { pdfView = it }
-                    )
-                }
+                PdfAndroidView(
+                    uri = state.currentUri!!,
+                    currentPage = state.currentPage,
+                    isNightMode = isNightMode,
+                    onPageChanged = { page -> onJumpToPage(page) },
+                    onViewCreated = { pdfView = it }
+                )
 
                 Surface(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
@@ -588,9 +583,7 @@ fun PdfAndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             PDFView(context, null).apply {
-                // ✅ On force le rendu logiciel pour contourner le bug d'affichage matériel
-                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                
+                // ✅ Plus de rendu logiciel (on récupère la fluidité)
                 fromUri(Uri.parse(uri))
                     .defaultPage(currentPage)
                     .enableSwipe(true)
@@ -608,7 +601,6 @@ fun PdfAndroidView(
         },
         update = { view ->
             view.setNightMode(isNightMode)
-            view.invalidate()
             if (view.currentPage != currentPage) {
                 view.jumpTo(currentPage, true)
             }
