@@ -2,9 +2,11 @@ package com.example.pdfapp
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -75,7 +77,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -94,7 +96,12 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        
+        // Correction : Force la barre de navigation du téléphone à être noire avec des icônes claires
+        enableEdgeToEdge(
+            navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
+        )
+        
         PDFBoxResourceLoader.init(applicationContext)
         setContent {
             PdfAppTheme {
@@ -253,7 +260,7 @@ fun HomeScreen(
 
         if (isLoading) {
             Box(
-                modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.5f)),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
@@ -268,7 +275,7 @@ fun HomeScreen(
                 Text(
                     text = it, 
                     color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(16.dp).background(Color.Black, RoundedCornerShape(8.dp)).padding(8.dp)
+                    modifier = Modifier.padding(16.dp).background(androidx.compose.ui.graphics.Color.Black, RoundedCornerShape(8.dp)).padding(8.dp)
                 )
             }
         }
@@ -459,7 +466,10 @@ fun PdfViewerScreen(
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding()
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding() // S'assure que le contenu ne passe pas sous la barre de navigation
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -495,65 +505,63 @@ fun PdfViewerScreen(
                     onViewCreated = { pdfView = it }
                 )
 
-                // ✅ BOUTONS D'ACCESSIBILITÉ PLUS DISCRETS
-                Column(
+                // ✅ OPTION 1 : Barre d'outils flottante centrée en bas
+                Surface(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp), // Marge réduite (collé au coin)
-                    verticalArrangement = Arrangement.spacedBy(8.dp), // Espacement réduit
-                    horizontalAlignment = Alignment.End
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 16.dp), // Un peu d'espace au-dessus de la barre du téléphone
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                    tonalElevation = 8.dp
                 ) {
-                    // Boutons Zoom
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FloatingActionButton(
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Zoom -
+                        IconButton(
                             onClick = { 
                                 val currentZoom = pdfView?.zoom ?: 1f
                                 val newZoom = (currentZoom / 1.5f).coerceAtLeast(1f)
                                 pdfView?.zoomWithAnimation(newZoom) 
-                            },
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(48.dp) // Taille réduite
+                            }
                         ) {
-                            Icon(Icons.Default.Remove, contentDescription = "Zoom arrière")
+                            Icon(Icons.Default.Remove, contentDescription = "Zoom arrière", tint = MaterialTheme.colorScheme.onSurface)
                         }
-                        FloatingActionButton(
+                        
+                        // Zoom +
+                        IconButton(
                             onClick = { 
                                 val currentZoom = pdfView?.zoom ?: 1f
                                 val newZoom = (currentZoom * 1.5f).coerceAtMost(5f)
                                 pdfView?.zoomWithAnimation(newZoom) 
-                            },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(48.dp) // Taille réduite
+                            }
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Zoom avant")
+                            Icon(Icons.Default.Add, contentDescription = "Zoom avant", tint = MaterialTheme.colorScheme.primary)
                         }
-                    }
 
-                    // Boutons Pages
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FloatingActionButton(
+                        // Séparateur visuel
+                        Box(modifier = Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.2f)))
+
+                        // Page précédente
+                        IconButton(
                             onClick = {
                                 val prev = state.currentPage - 1
                                 if (prev >= 0) { pdfView?.jumpTo(prev, true) }
-                            },
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(48.dp) // Taille réduite
+                            }
                         ) {
-                            Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Page précédente")
+                            Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Page précédente", tint = MaterialTheme.colorScheme.onSurface)
                         }
-                        FloatingActionButton(
+
+                        // Page suivante
+                        IconButton(
                             onClick = {
                                 val next = state.currentPage + 1
                                 if (next < state.totalPages) { pdfView?.jumpTo(next, true) }
-                            },
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(48.dp) // Taille réduite
+                            }
                         ) {
-                            Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Page suivante")
+                            Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Page suivante", tint = MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
