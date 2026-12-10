@@ -30,14 +30,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ModeNight
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -51,6 +57,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -62,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -166,15 +175,29 @@ fun HomeScreen(
     onResumeRecent: (RecentPdf) -> Unit,
     onRemoveRecent: (RecentPdf) -> Unit
 ) {
+    // État pour savoir quel onglet est sélectionné (0 = Fichiers, 1 = Favoris, 2 = Outils)
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { 
-                    Text("Nas PDF", fontWeight = FontWeight.Bold, fontSize = 24.sp, color = MaterialTheme.colorScheme.primary) 
+                    Text(
+                        text = when(selectedTab) {
+                            0 -> "Fichiers"
+                            1 -> "Favoris"
+                            else -> "Outils"
+                        },
+                        fontWeight = FontWeight.Bold, 
+                        fontSize = 24.sp, 
+                        color = if (selectedTab == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
+                    ) 
                 },
                 actions = {
-                    IconButton(onClick = { /* Future fonction recherche */ }) {
-                        Icon(Icons.Default.Search, contentDescription = "Rechercher", tint = MaterialTheme.colorScheme.onBackground)
+                    if (selectedTab == 0) {
+                        IconButton(onClick = { /* Future fonction recherche */ }) {
+                            Icon(Icons.Default.Search, contentDescription = "Rechercher", tint = MaterialTheme.colorScheme.onBackground)
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -183,84 +206,54 @@ fun HomeScreen(
                 modifier = Modifier.statusBarsPadding()
             )
         },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = onOpenPdf,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier
-                    .size(64.dp)
-                    .navigationBarsPadding() 
+        bottomBar = {
+            // La barre de navigation en bas
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.navigationBarsPadding()
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Ouvrir un PDF", modifier = Modifier.size(32.dp))
+                NavigationBarItem(
+                    icon = { Icon(Icons.Default.Folder, contentDescription = "Fichiers") },
+                    label = { Text("Fichiers") },
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 }
+                )
+                NavigationBarItem(
+                    icon = { Icon(Icons.Default.Star, contentDescription = "Favoris") },
+                    label = { Text("Favoris") },
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 }
+                )
+                NavigationBarItem(
+                    icon = { Icon(Icons.Default.Build, contentDescription = "Outils") },
+                    label = { Text("Outils") },
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 }
+                )
+            }
+        },
+        floatingActionButton = {
+            if (selectedTab == 0) {
+                FloatingActionButton(
+                    onClick = onOpenPdf,
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .size(64.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Ouvrir un PDF", modifier = Modifier.size(32.dp))
+                }
             }
         },
         floatingActionButtonPosition = FabPosition.Center,
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            item {
-                Text(
-                    text = "Choisi pour vous",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                )
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            when (selectedTab) {
+                0 -> TabFichiers(recents, onOpenPdf, onResumeRecent, onRemoveRecent, isLoading)
+                1 -> TabFavoris(recents, onResumeRecent)
+                2 -> TabOutils()
             }
-
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    item {
-                        ActionCard("Afficher", Icons.Default.Description) { onOpenPdf() }
-                    }
-                    item {
-                        ActionCard("Signets", Icons.Default.Star) { /* Future action */ }
-                    }
-                    item {
-                        ActionCard("Mode Nuit", Icons.Default.ModeNight) { /* Future action */ }
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
-            }
-
-            item {
-                Text(
-                    text = "PDF récents",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
-
-            if (recents.isEmpty() && !isLoading) {
-                item {
-                    Text(
-                        "Aucun fichier récent.",
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(16.dp)
-                    )
-                }
-            }
-
-            items(recents, key = { it.uri }) { recent ->
-                RecentItemRow(
-                    recent = recent,
-                    onClick = { onResumeRecent(recent) },
-                    onRemove = { onRemoveRecent(recent) }
-                )
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)
-                )
-            }
-
-            item { Spacer(Modifier.height(100.dp)) }
         }
 
         if (isLoading) {
@@ -287,15 +280,106 @@ fun HomeScreen(
     }
 }
 
+// ==========================================
+// CONTENU DES ONGLETS DE L'ACCUEIL
+// ==========================================
+
+@Composable
+fun TabFichiers(
+    recents: List<RecentPdf>,
+    onOpenPdf: () -> Unit,
+    onResumeRecent: (RecentPdf) -> Unit,
+    onRemoveRecent: (RecentPdf) -> Unit,
+    isLoading: Boolean
+) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+            Text(
+                text = "Choisi pour vous",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+            )
+        }
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item { ActionCard("Afficher", Icons.Default.Description) { onOpenPdf() } }
+                item { ActionCard("Signets", Icons.Default.Star) { /* Future action */ } }
+                item { ActionCard("Mode Nuit", Icons.Default.ModeNight) { /* Future action */ } }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+        item {
+            Text(
+                text = "PDF récents",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
+        if (recents.isEmpty() && !isLoading) {
+            item {
+                Text(
+                    "Aucun fichier récent.",
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        }
+        items(recents, key = { it.uri }) { recent ->
+            RecentItemRow(recent, onClick = { onResumeRecent(recent) }, onRemove = { onRemoveRecent(recent) })
+            HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f))
+        }
+        item { Spacer(Modifier.height(100.dp)) } // Espace pour le bouton +
+    }
+}
+
+@Composable
+fun TabFavoris(
+    recents: List<RecentPdf>,
+    onResumeRecent: (RecentPdf) -> Unit
+) {
+    // Ici, on affiche les fichiers récents qui ont au moins un signet (pour l'instant on affiche tout, on affinera plus tard)
+    val favoris = recents.filter { it.lastPage > 0 } // Filtre bidon pour montrer que ça marche
+    
+    if (favoris.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Aucun favori pour le moment.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
+        }
+    } else {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(favoris, key = { it.uri }) { recent ->
+                RecentItemRow(recent, onClick = { onResumeRecent(recent) }, onRemove = { /* Rien pour l'instant */ })
+                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f))
+            }
+        }
+    }
+}
+
+@Composable
+fun TabOutils() {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(16.dp))
+            Text("Boîte à outils", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Fusion, division, compression...", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
+            Spacer(Modifier.height(8.dp))
+            Text("(Bientôt disponible)", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
 @Composable
 fun ActionCard(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .size(width = 120.dp, height = 120.dp)
             .clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondary
-        ),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary),
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(
@@ -303,39 +387,21 @@ fun ActionCard(title: String, icon: androidx.compose.ui.graphics.vector.ImageVec
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp)
-            )
+            Icon(imageVector = icon, contentDescription = title, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
             Spacer(Modifier.height(12.dp))
-            Text(
-                text = title,
-                color = MaterialTheme.colorScheme.onSecondary,
-                fontWeight = FontWeight.Medium
-            )
+            Text(text = title, color = MaterialTheme.colorScheme.onSecondary, fontWeight = FontWeight.Medium)
         }
     }
 }
 
 @Composable
-fun RecentItemRow(
-    recent: RecentPdf,
-    onClick: () -> Unit,
-    onRemove: () -> Unit
-) {
+fun RecentItemRow(recent: RecentPdf, onClick: () -> Unit, onRemove: () -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            modifier = Modifier
-                .size(48.dp)
-                .background(MaterialTheme.colorScheme.secondary, RoundedCornerShape(8.dp)),
+            modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.secondary, RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -343,17 +409,12 @@ fun RecentItemRow(
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = recent.fileName,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                text = recent.fileName, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = "Page ${recent.lastPage + 1} / ${recent.totalPages}",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
             )
         }
         IconButton(onClick = onRemove) {
@@ -361,6 +422,10 @@ fun RecentItemRow(
         }
     }
 }
+
+// ==========================================
+// ÉCRAN DE LECTURE AVEC BOUTONS D'ACCESSIBILITÉ
+// ==========================================
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -378,17 +443,17 @@ fun PdfViewerScreen(
     var showSearchDialog by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val isCurrentBookmarked = state.currentPage in bookmarks
+    
+    // Référence vers la vue PDF pour que les boutons puissent la contrôler
+    var pdfView by remember { mutableStateOf<PDFView?>(null) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = state.fileName ?: "",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = state.fileName ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold
                     )
                 },
                 navigationIcon = {
@@ -399,131 +464,146 @@ fun PdfViewerScreen(
                 actions = {
                     Text(
                         text = "${state.currentPage + 1} / ${state.totalPages}",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(end = 12.dp)
+                        fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 12.dp)
                     )
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 modifier = Modifier.statusBarsPadding()
             )
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding() 
+            modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding()
         ) {
+            // Barre d'outils du haut
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(onClick = { isNightMode = !isNightMode }) {
                     Text(
                         text = if (isNightMode) "☀️ Jour" else "🌙 Nuit",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold
                     )
                 }
                 TextButton(onClick = onToggleBookmark) {
                     Text(
                         text = if (isCurrentBookmarked) "★ Page" else "☆ Page",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary
-                        else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
                     )
                 }
                 TextButton(onClick = { showBookmarksDialog = true }) {
-                    Text(
-                        text = "Signets (${bookmarks.size})",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text(text = "Signets (${bookmarks.size})", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
                 TextButton(onClick = { showSearchDialog = true }) {
                     Text(text = "🔍", fontSize = 16.sp)
                 }
             }
 
+            // Zone PDF avec les boutons flottants d'accessibilité
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 PdfAndroidView(
                     uri = state.currentUri!!,
                     currentPage = state.currentPage,
                     isNightMode = isNightMode,
-                    onPageChanged = { page -> onJumpToPage(page) }
+                    onPageChanged = { page -> onJumpToPage(page) },
+                    onViewCreated = { pdfView = it }
                 )
+
+                // ✅ BOUTONS D'ACCESSIBILITÉ FLOTTANTS (➕/➖/◀/▶)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    // Boutons Zoom
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FloatingActionButton(
+                            onClick = { pdfView?.zoomOut() },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Icon(Icons.Default.Remove, contentDescription = "Zoom arrière")
+                        }
+                        FloatingActionButton(
+                            onClick = { pdfView?.zoomIn() },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Zoom avant")
+                        }
+                    }
+
+                    // Boutons Pages
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FloatingActionButton(
+                            onClick = {
+                                val prev = state.currentPage - 1
+                                if (prev >= 0) { pdfView?.jumpTo(prev, true) }
+                            },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Page précédente")
+                        }
+                        FloatingActionButton(
+                            onClick = {
+                                val next = state.currentPage + 1
+                                if (next < state.totalPages) { pdfView?.jumpTo(next, true) }
+                            },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowRight, contentDescription = "Page suivante")
+                        }
+                    }
+                }
             }
         }
     }
 
+    // DIALOGUES (Signets & Recherche)
     if (showBookmarksDialog) {
         AlertDialog(
             onDismissRequest = { showBookmarksDialog = false },
             title = { Text("Signets") },
             text = {
                 if (bookmarks.isEmpty()) {
-                    Text(
-                        "Aucun signet pour ce PDF.\n\nTape sur ☆ Page pour ajouter la page actuelle.",
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
-                    )
+                    Text("Aucun signet pour ce PDF.\n\nTape sur ☆ Page pour ajouter la page actuelle.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
                 } else {
-                    Column(
-                        modifier = Modifier
-                            .heightIn(max = 400.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
+                    Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                         bookmarks.forEach { page ->
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        onJumpToPage(page)
-                                        showBookmarksDialog = false
-                                    }
-                                    .padding(vertical = 14.dp, horizontal = 4.dp),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    onJumpToPage(page)
+                                    pdfView?.jumpTo(page, true)
+                                    showBookmarksDialog = false
+                                }.padding(vertical = 14.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "★",
-                                    fontSize = 18.sp,
-                                    color = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.padding(end = 12.dp)
-                                )
-                                Text(
-                                    text = "Page ${page + 1}",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
+                                Text("★", fontSize = 18.sp, color = MaterialTheme.colorScheme.tertiary, modifier = Modifier.padding(end = 12.dp))
+                                Text("Page ${page + 1}", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground)
                             }
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)
-                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f))
                         }
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { showBookmarksDialog = false }) {
-                    Text("Fermer")
-                }
-            }
+            confirmButton = { TextButton(onClick = { showBookmarksDialog = false }) { Text("Fermer") } }
         )
     }
 
     if (showSearchDialog) {
         AlertDialog(
-            onDismissRequest = {
-                showSearchDialog = false
-                onClearSearch()
-            },
+            onDismissRequest = { showSearchDialog = false; onClearSearch() },
             title = { Text("Rechercher dans le PDF") },
             text = {
                 Column {
@@ -533,97 +613,46 @@ fun PdfViewerScreen(
                         label = { Text("Mot à chercher") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = { onSearch(searchQuery) }
-                        ),
+                        keyboardActions = KeyboardActions(onSearch = { onSearch(searchQuery) }),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(12.dp))
                     if (state.isSearching) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center
-                        ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                             CircularProgressIndicator()
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            "Recherche en cours...",
-                            fontSize = 13.sp,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
-                        )
+                        Text("Recherche en cours...", fontSize = 13.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
                     } else if (state.searchResults.isNotEmpty()) {
-                        Text(
-                            "${state.searchResults.sumOf { it.occurrences }} résultat(s) sur ${state.searchResults.size} page(s)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Text("${state.searchResults.sumOf { it.occurrences }} résultat(s) sur ${state.searchResults.size} page(s)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.height(8.dp))
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = 300.dp)
-                                .verticalScroll(rememberScrollState())
-                        ) {
+                        Column(modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
                             state.searchResults.forEach { result ->
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            onJumpToPage(result.pageIndex)
-                                            showSearchDialog = false
-                                            onClearSearch()
-                                        }
-                                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        onJumpToPage(result.pageIndex)
+                                        pdfView?.jumpTo(result.pageIndex, true)
+                                        showSearchDialog = false
+                                        onClearSearch()
+                                    }.padding(vertical = 12.dp, horizontal = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "Page ${result.pageIndex + 1}",
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        text = "${result.occurrences}×",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.tertiary
-                                    )
+                                    Text("Page ${result.pageIndex + 1}", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+                                    Text("${result.occurrences}×", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
                                 }
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)
-                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f))
                             }
                         }
                     } else if (state.lastSearchQuery.isNotBlank()) {
-                        Text(
-                            "Aucun résultat pour « ${state.lastSearchQuery} »",
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
-                        )
+                        Text("Aucun résultat pour « ${state.lastSearchQuery} »", fontSize = 14.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
                     }
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = { onSearch(searchQuery) },
-                    enabled = !state.isSearching && searchQuery.isNotBlank()
-                ) {
-                    Text("Rechercher")
-                }
+                TextButton(onClick = { onSearch(searchQuery) }, enabled = !state.isSearching && searchQuery.isNotBlank()) { Text("Rechercher") }
             },
             dismissButton = {
-                TextButton(
-                    onClick = {
-                        showSearchDialog = false
-                        onClearSearch()
-                    }
-                ) {
-                    Text("Fermer")
-                }
+                TextButton(onClick = { showSearchDialog = false; onClearSearch() }) { Text("Fermer") }
             }
         )
     }
@@ -634,17 +663,9 @@ fun PdfAndroidView(
     uri: String,
     currentPage: Int,
     isNightMode: Boolean,
-    onPageChanged: (Int) -> Unit
+    onPageChanged: (Int) -> Unit,
+    onViewCreated: (PDFView) -> Unit
 ) {
-    val pdfViewRef = remember { mutableStateOf<PDFView?>(null) }
-
-    LaunchedEffect(currentPage) {
-        val view = pdfViewRef.value
-        if (view != null && view.currentPage != currentPage) {
-            view.jumpTo(currentPage, true)
-        }
-    }
-
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -658,15 +679,17 @@ fun PdfAndroidView(
                     .pageSnap(false)
                     .pageFling(false)
                     .scrollHandle(DefaultScrollHandle(context))
-                    .onPageChange { page, _ ->
-                        onPageChanged(page)
-                    }
+                    .onPageChange { page, _ -> onPageChanged(page) }
                     .load()
-                pdfViewRef.value = this
+                onViewCreated(this)
             }
         },
         update = { view ->
             view.setNightMode(isNightMode)
+            // Synchronisation si on clique sur un signet
+            if (view.currentPage != currentPage) {
+                view.jumpTo(currentPage, true)
+            }
         }
     )
 }
