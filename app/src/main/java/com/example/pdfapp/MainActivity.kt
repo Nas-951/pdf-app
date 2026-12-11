@@ -4,11 +4,15 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Color
 import android.net.Uri
 import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -119,9 +123,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pdfapp.ui.theme.PdfAppTheme
-import com.github.barteksc.pdfviewer.PDFView
-import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
-import com.github.barteksc.pdfviewer.util.FitPolicy
+import com.infomaniak.lib.pdfview.PDFView
+import com.infomaniak.lib.pdfview.scroll.DefaultScrollHandle
+import com.infomaniak.lib.pdfview.util.FitPolicy
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -1173,6 +1177,19 @@ fun PdfAndroidView(
                     .pageFling(false)
                     .scrollHandle(DefaultScrollHandle(context))
                     .onPageChange { page, _ -> onPageChanged(page) }
+                    // Sélection du texte par appui long, avec poignées ajustables.
+                    .enableTextSelection(true)
+                    .selectionPopupEnabled(true)
+                    .selectionPopupText("Copier")
+                    .onSelectionAction { selectedText ->
+                        if (selectedText.isNotBlank()) {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(
+                                ClipData.newPlainText("Texte sélectionné", selectedText)
+                            )
+                            Toast.makeText(context, "Texte copié", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                     .load()
                 onViewCreated(this)
                 setNightMode(isNightMode)
