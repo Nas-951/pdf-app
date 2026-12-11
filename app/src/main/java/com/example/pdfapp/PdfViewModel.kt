@@ -6,6 +6,8 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Environment
 import android.provider.OpenableColumns
+import android.provider.DocumentsContract
+import android.widget.Toast
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
@@ -99,9 +101,23 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshRecents() {
-        val list = recentStore.getAll()
-        _recents.value = list
-        list.forEach { loadThumbnail(it.uri) }
+        viewModelScope.launch {
+            val list = withContext(Dispatchers.IO) {
+                recentStore.getAll().map { recent ->
+                    if (recent.fileModified > 0L && recent.fileSize > 0L) {
+                        recent
+                    } else {
+                        val metadata = getFileMetadata(Uri.parse(recent.uri))
+                        recent.copy(
+                            fileModified = if (recent.fileModified > 0L) recent.fileModified else metadata.first,
+                            fileSize = if (recent.fileSize > 0L) recent.fileSize else metadata.second
+                        )
+                    }
+                }.sortedByDescending { it.lastOpened }
+            }
+            _recents.value = list
+            list.forEach { loadThumbnail(it.uri) }
+        }
     }
 
     // Ajoute plusieurs PDF aux récents sans les ouvrir un par un.
@@ -126,11 +142,13 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
                         if (pageCount > 0) {
                             RecentPdf(
-                                Uri.fromFile(file).toString(),
-                                file.name,
-                                0,
-                                pageCount,
-                                System.currentTimeMillis()
+                                uri = Uri.fromFile(file).toString(),
+                                fileName = file.name,
+                                lastPage = 0,
+                                totalPages = pageCount,
+                                lastOpened = System.currentTimeMillis(),
+                                fileModified = file.lastModified(),
+                                fileSize = file.length()
                             )
                         } else null
                     } catch (_: Exception) {
@@ -294,6 +312,34 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     fun openExplorerPdf(file: File) {
         if (file.isFile && file.canRead() && file.name.endsWith(".pdf", ignoreCase = true)) {
             loadPdf(Uri.fromFile(file))
+        }
+    }
+
+    // Supprime réellement le PDF sélectionné depuis l'explorateur intégré.
+    fun deleteExplorerPdf(file: File) {
+        viewModelScope.launch {
+            val deleted = withContext(Dispatchers.IO) {
+                try {
+                    file.isFile && file.exists() && file.delete()
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            if (deleted) {
+                val uri = Uri.fromFile(file).toString()
+                recentStore.remove(uri)
+                thumbnails.remove(uri)
+                refreshRecents()
+                scanAllPdfs()
+                refreshExplorer()
+            } else {
+                Toast.makeText(
+                    getApplication<Application>(),
+                    "Impossible de supprimer ce PDF. Vérifie les autorisations de stockage.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -613,13 +659,16 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
             val uriStr = uri.toString()
 
+            val metadata = getFileMetadata(uri)
             recentStore.addOrUpdate(
                 RecentPdf(
-                    uriStr,
-                    name,
-                    page,
-                    total,
-                    System.currentTimeMillis()
+                    uri = uriStr,
+                    fileName = name,
+                    lastPage = page,
+                    totalPages = total,
+                    lastOpened = System.currentTimeMillis(),
+                    fileModified = metadata.first,
+                    fileSize = metadata.second
                 )
             )
 
@@ -670,6 +719,38 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.value = PdfUiState()
         _bookmarks.value = emptyList()
         refreshRecents()
+    }
+
+    // Retourne la date de modification et la taille du document.
+    // Les anciennes entrées de l'historique sont compatibles : leurs métadonnées
+    // sont récupérées à la volée lorsqu'elles ne sont pas encore enregistrées.
+    private fun getFileMetadata(uri: Uri): Pair<Long, Long> {
+        if (uri.scheme == "file") {
+            val file = uri.path?.let { File(it) } ?: return 0L to 0L
+            return file.lastModified() to file.length()
+        }
+
+        var modified = 0L
+        var size = 0L
+        try {
+            getApplication<Application>().contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    val modifiedIndex = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex)
+                    if (modifiedIndex >= 0 && !cursor.isNull(modifiedIndex)) modified = cursor.getLong(modifiedIndex)
+                }
+            }
+        } catch (_: Exception) {
+            // Certains fournisseurs de documents ne donnent pas la date de modification.
+        }
+        return modified to size
     }
 
     private fun getFileName(uri: Uri): String {
