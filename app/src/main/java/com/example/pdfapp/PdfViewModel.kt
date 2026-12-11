@@ -503,6 +503,66 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /**
+     * Enregistre une copie du PDF courant avec un surlignage permanent
+     * pour toutes les occurrences du texte sélectionné.
+     * Le PDF original n'est jamais modifié.
+     */
+    fun saveHighlightedCopy(
+        selectedText: String,
+        destinationUri: Uri,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        val sourceUriString = _uiState.value.currentUri
+        if (sourceUriString.isNullOrBlank()) {
+            onResult(false, "Aucun PDF n'est actuellement ouvert.")
+            return
+        }
+        if (selectedText.isBlank()) {
+            onResult(false, "Aucun texte n'a été sélectionné.")
+            return
+        }
+
+        viewModelScope.launch {
+            val result: Pair<Int?, String> = withContext(Dispatchers.IO) {
+                try {
+                    val sourceStream = openPdfInputStream(Uri.parse(sourceUriString))
+                        ?: throw IllegalStateException("Impossible de lire le PDF original.")
+
+                    val annotationCount = sourceStream.use { input ->
+                        PDDocument.load(input).use { document ->
+                            val count = searchHelper.addPermanentHighlights(document, selectedText)
+                            val outputStream = getApplication<Application>()
+                                .contentResolver
+                                .openOutputStream(destinationUri, "w")
+                                ?: throw IllegalStateException("Impossible de créer le fichier de destination.")
+
+                            outputStream.use { output ->
+                                document.save(output)
+                            }
+                            count
+                        }
+                    }
+                    annotationCount to ""
+                } catch (error: Exception) {
+                    try {
+                        getApplication<Application>().contentResolver.delete(destinationUri, null, null)
+                    } catch (_: Exception) {
+                    }
+                    null to (error.message ?: "Erreur pendant la création du PDF annoté.")
+                }
+            }
+
+            val annotationCount = result.first
+            if (annotationCount != null) {
+                loadPdf(destinationUri)
+                onResult(true, "$annotationCount surlignage(s) permanent(s) ajouté(s).")
+            } else {
+                onResult(false, result.second)
+            }
+        }
+    }
+
     fun extractTextForCurrentPage(onResult: (String) -> Unit) {
         val uriStr = _uiState.value.currentUri ?: return
         val page = _uiState.value.currentPage
