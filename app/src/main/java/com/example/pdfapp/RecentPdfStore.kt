@@ -9,7 +9,9 @@ data class RecentPdf(
     val fileName: String,
     val lastPage: Int,
     val totalPages: Int,
-    val lastOpened: Long
+    val lastOpened: Long,
+    val fileModified: Long = 0L,
+    val fileSize: Long = 0L
 )
 
 class RecentPdfStore(context: Context) {
@@ -27,7 +29,9 @@ class RecentPdfStore(context: Context) {
                     fileName = o.getString("fileName"),
                     lastPage = o.optInt("lastPage", 0),
                     totalPages = o.optInt("totalPages", 0),
-                    lastOpened = o.optLong("lastOpened", 0L)
+                    lastOpened = o.optLong("lastOpened", 0L),
+                    fileModified = o.optLong("fileModified", 0L),
+                    fileSize = o.optLong("fileSize", 0L)
                 )
             }
         } catch (e: Exception) {
@@ -67,6 +71,8 @@ class RecentPdfStore(context: Context) {
                 put("lastPage", r.lastPage)
                 put("totalPages", r.totalPages)
                 put("lastOpened", r.lastOpened)
+                put("fileModified", r.fileModified)
+                put("fileSize", r.fileSize)
             })
         }
         prefs.edit().putString("list", arr.toString()).apply()
