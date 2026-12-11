@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Menu
@@ -381,6 +382,7 @@ fun PdfViewerScreen(
     var isNightMode by rememberSaveable { mutableStateOf(false) }
     var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
     var showSearchDialog by rememberSaveable { mutableStateOf(false) }
+    var showTocDialog by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
     val isCurrentBookmarked = state.currentPage in bookmarks
@@ -454,7 +456,6 @@ fun PdfViewerScreen(
                 onViewCreated = { pdfView = it }
             )
 
-            // ✅ LA NOUVELLE BARRE FLOTTANTE (Aérée)
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -469,7 +470,6 @@ fun PdfViewerScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // GROUPE ZOOM
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconButton(onClick = { val z = pdfView?.zoom ?: 1f; pdfView?.zoomWithAnimation((z / 1.5f).coerceAtLeast(1f)) }) { 
                             Icon(Icons.Default.Remove, contentDescription = "Zoom arrière", tint = MaterialTheme.colorScheme.onSurface) 
@@ -479,7 +479,6 @@ fun PdfViewerScreen(
                         }
                     }
 
-                    // MENU 3 POINTS
                     Box {
                         IconButton(onClick = { showMenu = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "Plus d'options", tint = MaterialTheme.colorScheme.onSurface)
@@ -489,7 +488,11 @@ fun PdfViewerScreen(
                             onDismissRequest = { showMenu = false },
                             modifier = Modifier.background(MaterialTheme.colorScheme.surface)
                         ) {
-                            // Option Écouter
+                            DropdownMenuItem(
+                                text = { Text("Sommaire") },
+                                leadingIcon = { Icon(Icons.Default.FormatListBulleted, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
+                                onClick = { showMenu = false; showTocDialog = true }
+                            )
                             DropdownMenuItem(
                                 text = { Text(if (isSpeaking) "Arrêter la lecture" else "Écouter la page") },
                                 leadingIcon = { Icon(if (isSpeaking) Icons.Default.Stop else Icons.Default.PlayArrow, contentDescription = null, tint = if (isSpeaking) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface) },
@@ -499,19 +502,16 @@ fun PdfViewerScreen(
                                     else { onExtractText { text -> if (text.isNotBlank()) { ttsHelper.speak(text); isSpeaking = true } } }
                                 }
                             )
-                            // Option Signet
                             DropdownMenuItem(
                                 text = { Text(if (isCurrentBookmarked) "Retirer le signet" else "Ajouter un signet") },
                                 leadingIcon = { Icon(Icons.Default.Star, contentDescription = null, tint = if (isCurrentBookmarked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface) },
                                 onClick = { showMenu = false; onToggleBookmark() }
                             )
-                            // Option Liste signets
                             DropdownMenuItem(
                                 text = { Text("Voir les signets (${bookmarks.size})") },
                                 leadingIcon = { Icon(Icons.Default.Menu, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
                                 onClick = { showMenu = false; showBookmarksDialog = true }
                             )
-                            // Option Rechercher
                             DropdownMenuItem(
                                 text = { Text("Rechercher dans le PDF") },
                                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface) },
@@ -520,7 +520,6 @@ fun PdfViewerScreen(
                         }
                     }
 
-                    // GROUPE PAGES
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconButton(onClick = { val p = state.currentPage - 1; if (p >= 0) pdfView?.jumpTo(p, true) }) { 
                             Icon(Icons.Default.KeyboardArrowLeft, contentDescription = "Page précédente", tint = MaterialTheme.colorScheme.onSurface) 
@@ -532,6 +531,49 @@ fun PdfViewerScreen(
                 }
             }
         }
+    }
+
+    if (showTocDialog) {
+        AlertDialog(
+            onDismissRequest = { showTocDialog = false },
+            title = { Text("Sommaire") },
+            text = {
+                if (state.tocItems.isEmpty()) {
+                    Text("Aucun sommaire disponible pour ce PDF.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+                } else {
+                    Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                        state.tocItems.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onJumpToPage(item.pageIndex)
+                                        pdfView?.jumpTo(item.pageIndex, true)
+                                        showTocDialog = false
+                                    }
+                                    .padding(vertical = 12.dp, horizontal = (item.level * 16).dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = item.title,
+                                    fontSize = if (item.level == 0) 16.sp else 14.sp,
+                                    fontWeight = if (item.level == 0) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (item.level == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "p. ${item.pageIndex + 1}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.05f))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showTocDialog = false }) { Text("Fermer") } }
+        )
     }
 
     if (showBookmarksDialog) {
