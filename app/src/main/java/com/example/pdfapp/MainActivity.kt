@@ -8,6 +8,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Paint
 import android.net.Uri
 import android.provider.Settings
 import android.os.Build
@@ -105,6 +106,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -976,6 +978,7 @@ fun PdfViewerScreen(
                 uri = state.currentUri!!,
                 currentPage = state.currentPage,
                 isNightMode = isNightMode,
+                searchResults = state.searchResults,
                 onPageChanged = { page -> onJumpToPage(page) },
                 onViewCreated = { pdfView = it }
             )
@@ -1130,7 +1133,7 @@ fun PdfViewerScreen(
                         Spacer(Modifier.height(8.dp))
                         Column(modifier = Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
                             state.searchResults.forEach { result ->
-                                Row(modifier = Modifier.fillMaxWidth().clickable { onJumpToPage(result.pageIndex); pdfView?.jumpTo(result.pageIndex, true); showSearchDialog = false; onClearSearch() }.padding(vertical = 12.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(modifier = Modifier.fillMaxWidth().clickable { onJumpToPage(result.pageIndex); pdfView?.jumpTo(result.pageIndex, true); showSearchDialog = false }.padding(vertical = 12.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text("Page ${result.pageIndex + 1}", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
                                     Text("${result.occurrences}×", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
                                 }
@@ -1153,9 +1156,18 @@ fun PdfAndroidView(
     uri: String,
     currentPage: Int,
     isNightMode: Boolean,
+    searchResults: List<SearchResult>,
     onPageChanged: (Int) -> Unit,
     onViewCreated: (PDFView) -> Unit
 ) {
+    val latestSearchResults by rememberUpdatedState(searchResults)
+    val searchHighlightPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(105, 255, 220, 0)
+            style = Paint.Style.FILL
+        }
+    }
+
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -1177,6 +1189,21 @@ fun PdfAndroidView(
                     .pageFling(false)
                     .scrollHandle(DefaultScrollHandle(context))
                     .onPageChange { page, _ -> onPageChanged(page) }
+                    // Surlignage des occurrences trouvées dans la page affichée.
+                    .onDraw { canvas, pageWidth, pageHeight, displayedPage ->
+                        val pageResult = latestSearchResults.firstOrNull {
+                            it.pageIndex == displayedPage
+                        }
+                        pageResult?.highlights?.forEach { highlight ->
+                            canvas.drawRect(
+                                highlight.left * pageWidth,
+                                highlight.top * pageHeight,
+                                highlight.right * pageWidth,
+                                highlight.bottom * pageHeight,
+                                searchHighlightPaint
+                            )
+                        }
+                    }
                     // Sélection du texte par appui long, avec poignées ajustables.
                     .enableTextSelection(true)
                     .selectionPopupEnabled(true)
@@ -1197,6 +1224,7 @@ fun PdfAndroidView(
         },
         update = { view ->
             view.setNightMode(isNightMode)
+            view.invalidate()
             if (view.currentPage != currentPage) {
                 view.jumpTo(currentPage, true)
             }
