@@ -28,8 +28,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -265,6 +268,7 @@ fun HomeScreen(
     }
 }
 
+// ✅ REFONTE DE L'ONGLET FICHIERS AVEC GRILLE
 @Composable
 fun TabFichiers(
     recents: List<RecentPdf>, 
@@ -274,33 +278,102 @@ fun TabFichiers(
     isLoading: Boolean,
     onGoToFavoris: () -> Unit
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item { 
-            Text(text = "Choisi pour vous", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) 
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 140.dp), // S'adapte à la taille de l'écran
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        // SECTION 1 : Choisi pour vous (prend toute la largeur)
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Text(text = "Choisi pour vous", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
         }
-        item {
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 item { ActionCard("Afficher", Icons.Default.Description) { onOpenPdf() } }
                 item { ActionCard("Favoris", Icons.Default.Star) { onGoToFavoris() } }
                 item { ActionCard("Reprendre", Icons.Default.PlayArrow) { 
                     recents.firstOrNull()?.let { onResumeRecent(it) } ?: onOpenPdf()
                 } }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(16.dp))
         }
-        item { 
-            Text(text = "PDF récents", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) 
+
+        // SECTION 2 : Titre des récents
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Text(text = "PDF récents", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
         }
+
+        // SECTION 3 : Message si vide
         if (recents.isEmpty() && !isLoading) {
-            item { 
+            item(span = { GridItemSpan(maxLineSpan) }) { 
                 Text("Aucun fichier récent.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f), modifier = Modifier.padding(16.dp)) 
             }
         }
+
+        // SECTION 4 : La grille de PDF
         items(recents, key = { it.uri }) { recent ->
-            RecentItemRow(recent, onClick = { onResumeRecent(recent) }, onRemove = { onRemoveRecent(recent) })
-            HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f))
+            PdfGridItem(recent, onClick = { onResumeRecent(recent) }, onRemove = { onRemoveRecent(recent) })
         }
-        item { Spacer(Modifier.height(100.dp)) }
+
+        // Espace en bas pour le bouton +
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Spacer(Modifier.height(100.dp))
+        }
+    }
+}
+
+// ✅ NOUVEAU COMPOSANT : Carte PDF pour la grille
+@Composable
+fun PdfGridItem(recent: RecentPdf, onClick: () -> Unit, onRemove: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            // Bouton supprimer en haut à droite
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.align(Alignment.TopEnd).size(32.dp)
+            ) {
+                Text("×", fontSize = 20.sp, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
+            }
+        }
+        
+        Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = recent.fileName,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Page ${recent.lastPage + 1} / ${recent.totalPages}",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.6f)
+            )
+        }
     }
 }
 
@@ -312,10 +385,15 @@ fun TabFavoris(recents: List<RecentPdf>, onResumeRecent: (RecentPdf) -> Unit) {
             Text("Aucun favori pour le moment.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)) 
         }
     } else {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 140.dp),
+            contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
             items(favoris, key = { it.uri }) { recent ->
-                RecentItemRow(recent, onClick = { onResumeRecent(recent) }, onRemove = { })
-                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f))
+                PdfGridItem(recent, onClick = { onResumeRecent(recent) }, onRemove = { })
             }
         }
     }
@@ -338,31 +416,14 @@ fun TabOutils() {
 @Composable
 fun ActionCard(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     Card(
-        modifier = Modifier.size(width = 120.dp, height = 120.dp).clickable(onClick = onClick), 
+        modifier = Modifier.size(width = 110.dp, height = 110.dp).clickable(onClick = onClick), 
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary), 
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(imageVector = icon, contentDescription = title, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
-            Spacer(Modifier.height(12.dp))
-            Text(text = title, color = MaterialTheme.colorScheme.onSecondary, fontWeight = FontWeight.Medium)
-        }
-    }
-}
-
-@Composable
-fun RecentItemRow(recent: RecentPdf, onClick: () -> Unit, onRemove: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.size(48.dp).background(MaterialTheme.colorScheme.secondary, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) { 
-            Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary) 
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = recent.fileName, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(text = "Page ${recent.lastPage + 1} / ${recent.totalPages}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
-        }
-        IconButton(onClick = onRemove) { 
-            Text("×", fontSize = 24.sp, color = MaterialTheme.colorScheme.tertiary) 
+            Icon(imageVector = icon, contentDescription = title, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(text = title, color = MaterialTheme.colorScheme.onSecondary, fontWeight = FontWeight.Medium, fontSize = 13.sp)
         }
     }
 }
