@@ -7,8 +7,6 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileInputStream
 
 /**
  * Rectangle de surlignage exprimé en coordonnées relatives à la page (0f à 1f).
@@ -37,12 +35,10 @@ class PdfSearchHelper(private val context: Context) {
             val results = mutableListOf<SearchResult>()
 
             try {
-                val input = if (uri.scheme == "file") {
-                    val path = uri.path ?: return@withContext emptyList()
-                    FileInputStream(File(path))
-                } else {
-                    context.contentResolver.openInputStream(uri)
-                } ?: return@withContext emptyList()
+                // Garder le même mode d'ouverture que la version précédente,
+                // qui fonctionnait avec les URI content:// utilisées par Android.
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext emptyList()
 
                 input.use { stream ->
                     PDDocument.load(stream).use { document ->
@@ -107,6 +103,10 @@ class PdfSearchHelper(private val context: Context) {
         }
 
         override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
+            // Important : conserver l'ecriture du texte dans le flux de PDFTextStripper.
+            // Sans cet appel, getText(document) renvoie un texte vide et la recherche ne trouve rien.
+            super.writeString(text, textPositions)
+
             val mapping = arrayOfNulls<TextPosition>(text.length)
             var cursor = 0
 
