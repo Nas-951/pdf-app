@@ -6,12 +6,22 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class TocItem(
+    val title: String,
+    val pageIndex: Int,
+    val level: Int // Pour l'indentation (sous-chapitres)
+)
 
 data class PdfUiState(
     val isLoading: Boolean = false,
@@ -22,7 +32,8 @@ data class PdfUiState(
     val currentUri: String? = null,
     val isSearching: Boolean = false,
     val searchResults: List<SearchResult> = emptyList(),
-    val lastSearchQuery: String = ""
+    val lastSearchQuery: String = "",
+    val tocItems: List<TocItem> = emptyList()
 )
 
 class PdfViewModel(app: Application) : AndroidViewModel(app) {
@@ -89,28 +100,57 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    // ✅ NOUVELLE FONCTION : Extraire le texte de la page pour le TTS
-    fun extractTextForCurrentPage(onResult: (String) -> Unit) {
+    // ✅ NOUVELLE FONCTION : Extraire la table des matières
+    fun loadToc() {
         val uriStr = _uiState.value.currentUri ?: return
-        val page = _uiState.value.currentPage
         
         viewModelScope.launch {
-            val text = withContext(Dispatchers.IO) {
+            val toc = withContext(Dispatchers.IO) {
+                val items = mutableListOf<TocItem>()
                 try {
                     val inputStream = getApplication<Application>().contentResolver.openInputStream(Uri.parse(uriStr))
                     val doc = PDDocument.load(inputStream)
-                    val stripper = PDFTextStripper()
-                    stripper.startPage = page + 1
-                    stripper.endPage = page + 1
-                    val extractedText = stripper.getText(doc)
+                    val outline = doc.documentCatalog.documentOutline
+                    
+                    if (outline != null) {
+                        extractOutlineItems(outline, items, doc, 0)
+                    }
                     doc.close()
                     inputStream?.close()
-                    extractedText.trim()
                 } catch (e: Exception) {
-                    ""
+                    // En cas d'erreur, on renvoie une liste vide
+                }
+                items
+            }
+            _uiState.value = _uiState.value.copy(tocItems = toc)
+        }
+    }
+
+    // Fonction récursive pour parcourir les chapitres et sous-chapitres
+    private fun extractOutlineItems(node: PDOutlineNode, items: MutableList<TocItem>, doc: PDDocument, level: Int) {
+        var current = node.firstChild
+        while (current != null) {
+            val title = current.title ?: "Sans titre"
+            var pageIndex = -1
+
+            // On cherche la page de destination
+            val dest = current.destination
+            if (dest is PDPageDestination) {
+                pageIndex = doc.pages.indexOf(dest.page)
+            } else {
+                val action = current.action
+                if (action is PDActionGoTo && action.destination is PDPageDestination) {
+                    pageIndex = doc.pages.indexOf((action.destination as PDPageDestination).page)
                 }
             }
-            onResult(text)
+
+            if (pageIndex >= 0) {
+                items.add(TocItem(title, pageIndex, level))
+            }
+
+            // On descend dans les sous-chapitres
+            extractOutlineItems(current, items, doc, level + 1)
+            current = current.nextSibling
         }
     }
 
@@ -159,6 +199,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 currentUri = uriStr
             )
             refreshBookmarks()
+            loadToc() // On charge le sommaire dès l'ouverture
         }
     }
 
