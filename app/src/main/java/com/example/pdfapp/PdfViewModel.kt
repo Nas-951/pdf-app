@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 data class TocItem(
     val title: String,
     val pageIndex: Int,
-    val level: Int // Pour l'indentation (sous-chapitres)
+    val level: Int
 )
 
 data class PdfUiState(
@@ -100,7 +100,31 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    // ✅ NOUVELLE FONCTION : Extraire la table des matières
+    // ✅ FONCTION TTS RESTAURÉE ICI
+    fun extractTextForCurrentPage(onResult: (String) -> Unit) {
+        val uriStr = _uiState.value.currentUri ?: return
+        val page = _uiState.value.currentPage
+        
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                try {
+                    val inputStream = getApplication<Application>().contentResolver.openInputStream(Uri.parse(uriStr))
+                    val doc = PDDocument.load(inputStream)
+                    val stripper = PDFTextStripper()
+                    stripper.startPage = page + 1
+                    stripper.endPage = page + 1
+                    val extractedText = stripper.getText(doc)
+                    doc.close()
+                    inputStream?.close()
+                    extractedText.trim()
+                } catch (e: Exception) {
+                    ""
+                }
+            }
+            onResult(text)
+        }
+    }
+
     fun loadToc() {
         val uriStr = _uiState.value.currentUri ?: return
         
@@ -118,7 +142,6 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                     doc.close()
                     inputStream?.close()
                 } catch (e: Exception) {
-                    // En cas d'erreur, on renvoie une liste vide
                 }
                 items
             }
@@ -126,14 +149,12 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // Fonction récursive pour parcourir les chapitres et sous-chapitres
     private fun extractOutlineItems(node: PDOutlineNode, items: MutableList<TocItem>, doc: PDDocument, level: Int) {
         var current = node.firstChild
         while (current != null) {
             val title = current.title ?: "Sans titre"
             var pageIndex = -1
 
-            // On cherche la page de destination
             val dest = current.destination
             if (dest is PDPageDestination) {
                 pageIndex = doc.pages.indexOf(dest.page)
@@ -148,7 +169,6 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 items.add(TocItem(title, pageIndex, level))
             }
 
-            // On descend dans les sous-chapitres
             extractOutlineItems(current, items, doc, level + 1)
             current = current.nextSibling
         }
@@ -199,7 +219,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 currentUri = uriStr
             )
             refreshBookmarks()
-            loadToc() // On charge le sommaire dès l'ouverture
+            loadToc()
         }
     }
 
