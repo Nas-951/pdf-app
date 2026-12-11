@@ -21,6 +21,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import android.os.ParcelFileDescriptor
+
+data class FileExplorerState(
+    val currentDirectory: File = Environment.getExternalStorageDirectory(),
+    val entries: List<File> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val canNavigateUp: Boolean = false
+)
 
 data class TocItem(
     val title: String,
@@ -72,6 +83,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _currentFolderUri = MutableStateFlow<String?>(null)
     val currentFolderUri = _currentFolderUri.asStateFlow()
+
+    // État de l'explorateur intégré à Nas PDF.
+    private val _explorerState = MutableStateFlow(FileExplorerState())
+    val explorerState = _explorerState.asStateFlow()
 
     init {
         refreshRecents()
@@ -153,6 +168,100 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // Ouvre l'explorateur intégré à la racine du stockage partagé.
+    fun openFileExplorer() {
+        navigateExplorerTo(Environment.getExternalStorageDirectory())
+    }
+
+    // Affiche les sous-dossiers et les PDF du dossier choisi.
+    fun navigateExplorerTo(directory: File) {
+        viewModelScope.launch {
+            _explorerState.value = _explorerState.value.copy(
+                currentDirectory = directory,
+                isLoading = true,
+                error = null
+            )
+
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val root = Environment.getExternalStorageDirectory().canonicalFile
+                    val target = directory.canonicalFile
+
+                    // Empêche de sortir de l'espace de stockage partagé.
+                    if (target.path != root.path && !target.path.startsWith(root.path + File.separator)) {
+                        return@withContext Pair(emptyList<File>(), "Accès à ce dossier non autorisé.")
+                    }
+
+                    if (!target.exists() || !target.isDirectory || !target.canRead()) {
+                        return@withContext Pair(emptyList<File>(), "Impossible de lire ce dossier.")
+                    }
+
+                    val entries = target.listFiles()?.filter { file ->
+                        if (file.isDirectory) {
+                            val path = file.absolutePath
+                            !path.contains("/Android/data") && !path.contains("/Android/obb")
+                        } else {
+                            file.isFile && file.canRead() &&
+                                file.name.endsWith(".pdf", ignoreCase = true)
+                        }
+                    }?.sortedWith(
+                        compareBy<File> { !it.isDirectory }
+                            .thenBy { it.name.lowercase() }
+                    ) ?: emptyList()
+
+                    Pair(entries, null)
+                } catch (e: Exception) {
+                    Pair(emptyList<File>(), "Erreur lors de la lecture du dossier.")
+                }
+            }
+
+            val rootPath = Environment.getExternalStorageDirectory().absolutePath
+            val currentPath = try {
+                directory.canonicalPath
+            } catch (e: Exception) {
+                directory.absolutePath
+            }
+
+            _explorerState.value = FileExplorerState(
+                currentDirectory = directory,
+                entries = result.first,
+                isLoading = false,
+                error = result.second,
+                canNavigateUp = currentPath != rootPath
+            )
+        }
+    }
+
+    fun navigateExplorerUp() {
+        val current = _explorerState.value.currentDirectory
+        val root = Environment.getExternalStorageDirectory()
+        val parent = current.parentFile ?: return
+        val rootPath = try { root.canonicalPath } catch (e: Exception) { root.absolutePath }
+        val parentPath = try { parent.canonicalPath } catch (e: Exception) { parent.absolutePath }
+        if (parentPath == rootPath || parentPath.startsWith(rootPath + File.separator)) {
+            navigateExplorerTo(parent)
+        }
+    }
+
+    fun refreshExplorer() {
+        navigateExplorerTo(_explorerState.value.currentDirectory)
+    }
+
+    fun openExplorerPdf(file: File) {
+        if (file.isFile && file.canRead() && file.name.endsWith(".pdf", ignoreCase = true)) {
+            loadPdf(Uri.fromFile(file))
+        }
+    }
+
+    private fun openPdfInputStream(uri: Uri): InputStream? {
+        return if (uri.scheme == "file") {
+            val path = uri.path ?: return null
+            FileInputStream(File(path))
+        } else {
+            getApplication<Application>().contentResolver.openInputStream(uri)
+        }
+    }
+
     // Ancienne méthode conservée pour compatibilité
     fun saveFolderUri(uri: Uri) {
         prefs.edit()
@@ -199,9 +308,12 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val uri = Uri.parse(uriStr)
 
-                val pfd = getApplication<Application>()
-                    .contentResolver
-                    .openFileDescriptor(uri, "r")
+                val pfd = if (uri.scheme == "file") {
+                    val path = uri.path ?: throw IllegalArgumentException("Chemin PDF invalide")
+                    ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+                } else {
+                    getApplication<Application>().contentResolver.openFileDescriptor(uri, "r")
+                }
 
                 if (pfd != null) {
 
@@ -310,9 +422,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             val text = withContext(Dispatchers.IO) {
 
                 try {
-                    val inputStream = getApplication<Application>()
-                        .contentResolver
-                        .openInputStream(Uri.parse(uriStr))
+                    val inputStream = openPdfInputStream(Uri.parse(uriStr)) ?: return@withContext ""
 
                     val doc = PDDocument.load(inputStream)
 
@@ -346,9 +456,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 val items = mutableListOf<TocItem>()
 
                 try {
-                    val inputStream = getApplication<Application>()
-                        .contentResolver
-                        .openInputStream(Uri.parse(uriStr))
+                    val inputStream = openPdfInputStream(Uri.parse(uriStr)) ?: return@withContext items
 
                     val doc = PDDocument.load(inputStream)
 
@@ -432,9 +540,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             val total = withContext(Dispatchers.IO) {
 
                 try {
-                    val inputStream = getApplication<Application>()
-                        .contentResolver
-                        .openInputStream(uri)
+                    val inputStream = openPdfInputStream(uri) ?: return@withContext 0
 
                     val doc = PDDocument.load(inputStream)
                     val count = doc.numberOfPages
@@ -523,6 +629,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun getFileName(uri: Uri): String {
+        if (uri.scheme == "file") {
+            return uri.path?.let { File(it).name }?.takeIf { it.isNotBlank() } ?: "Document.pdf"
+        }
+
         var name = "Document.pdf"
 
         getApplication<Application>()
