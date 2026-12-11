@@ -51,6 +51,6 @@ dependencies {
     // PDFBox pour la recherche et les métadonnées
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
-    // Lecteur PDF Infomaniak : sélection de texte intégrée
-    implementation("com.infomaniak.pdfview:android-pdfview:3.2.20")
+    // Lecteur PDF Infomaniak 3.2.17 : sélection de texte, compatible compileSdk 36
+    implementation("com.github.Infomaniak:android-pdfview:3.2.17")
 }
