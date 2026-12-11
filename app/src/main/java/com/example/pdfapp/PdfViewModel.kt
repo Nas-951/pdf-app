@@ -104,6 +104,47 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         list.forEach { loadThumbnail(it.uri) }
     }
 
+    // Ajoute plusieurs PDF aux récents sans les ouvrir un par un.
+    // Le nombre réel de pages est lu pour conserver un historique cohérent.
+    fun addPdfsToRecents(files: List<File>) {
+        val candidates = files
+            .filter { it.isFile && it.canRead() && it.name.endsWith(".pdf", ignoreCase = true) }
+            .distinctBy { it.absolutePath }
+
+        if (candidates.isEmpty()) return
+
+        viewModelScope.launch {
+            val additions = withContext(Dispatchers.IO) {
+                candidates.mapNotNull { file ->
+                    try {
+                        val pageCount = ParcelFileDescriptor.open(
+                            file,
+                            ParcelFileDescriptor.MODE_READ_ONLY
+                        ).use { descriptor ->
+                            PdfRenderer(descriptor).use { renderer -> renderer.pageCount }
+                        }
+
+                        if (pageCount > 0) {
+                            RecentPdf(
+                                Uri.fromFile(file).toString(),
+                                file.name,
+                                0,
+                                pageCount,
+                                System.currentTimeMillis()
+                            )
+                        } else null
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+
+            additions.forEach { recentStore.addOrUpdate(it) }
+            refreshRecents()
+            additions.forEach { loadThumbnail(it.uri) }
+        }
+    }
+
     // Recherche automatique dans le stockage accessible
     fun scanAllPdfs() {
         viewModelScope.launch {
