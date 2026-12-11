@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -20,11 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class TocItem(
-    val title: String,
-    val pageIndex: Int,
-    val level: Int
-)
+data class TocItem(val title: String, val pageIndex: Int, val level: Int)
 
 data class PdfUiState(
     val isLoading: Boolean = false,
@@ -44,6 +41,8 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val bookmarkStore = BookmarkStore(app)
     private val searchHelper = PdfSearchHelper(app)
 
+    private val prefs = app.getSharedPreferences("pdf_explorer_prefs", android.content.Context.MODE_PRIVATE)
+
     private val _uiState = MutableStateFlow(PdfUiState())
     val uiState = _uiState.asStateFlow()
 
@@ -53,25 +52,52 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val _bookmarks = MutableStateFlow<List<Int>>(emptyList())
     val bookmarks = _bookmarks.asStateFlow()
 
-    // ✅ CACHE POUR LES VIGNETTES (Miniatures des PDF)
     val thumbnails = mutableStateMapOf<String, Bitmap>()
     private val loadingThumbnails = mutableSetOf<String>()
 
+    // ✅ NOUVEAU : Liste des PDF du dossier choisi
+    private val _folderPdfs = MutableStateFlow<List<DocumentFile>>(emptyList())
+    val folderPdfs = _folderPdfs.asStateFlow()
+
+    private val _currentFolderUri = MutableStateFlow<String?>(null)
+    val currentFolderUri = _currentFolderUri.asStateFlow()
+
     init {
         refreshRecents()
+        _currentFolderUri.value = prefs.getString("last_folder_uri", null)
     }
 
     fun refreshRecents() {
         val list = recentStore.getAll()
         _recents.value = list
-        // On lance la génération des vignettes en arrière-plan
         list.forEach { loadThumbnail(it.uri) }
     }
 
-    // ✅ FONCTION POUR GÉNÉRER LA MINIATURE
+    // ✅ FONCTIONS POUR L'EXPLORATEUR DE FICHIERS
+    fun saveFolderUri(uri: Uri) {
+        prefs.edit().putString("last_folder_uri", uri.toString()).apply()
+        _currentFolderUri.value = uri.toString()
+        loadPdfsFromFolder(uri)
+    }
+
+    fun loadPdfsFromFolder(uri: Uri) {
+        viewModelScope.launch {
+            val files = withContext(Dispatchers.IO) {
+                try {
+                    val folder = DocumentFile.fromTreeUri(getApplication(), uri)
+                    folder?.listFiles()?.filter { 
+                        it.isFile && it.name?.endsWith(".pdf", ignoreCase = true) == true 
+                    }?.sortedBy { it.name } ?: emptyList()
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+            _folderPdfs.value = files
+        }
+    }
+
     fun loadThumbnail(uriStr: String) {
         if (thumbnails.containsKey(uriStr) || loadingThumbnails.contains(uriStr)) return
-        
         loadingThumbnails.add(uriStr)
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -80,26 +106,18 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 if (pfd != null) {
                     val renderer = PdfRenderer(pfd)
                     val page = renderer.openPage(0)
-                    // On crée un petit bitmap (largeur 300px pour être net sur mobile)
                     val width = 300
                     val height = (width * (page.height.toFloat() / page.width.toFloat())).toInt()
                     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    
-                    // Fond blanc pour éviter la transparence
                     val canvas = android.graphics.Canvas(bitmap)
                     canvas.drawColor(android.graphics.Color.WHITE)
-                    
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     page.close()
                     renderer.close()
                     pfd.close()
-                    
-                    withContext(Dispatchers.Main) {
-                        thumbnails[uriStr] = bitmap
-                    }
+                    withContext(Dispatchers.Main) { thumbnails[uriStr] = bitmap }
                 }
             } catch (e: Exception) {
-                // Si erreur, on ne fait rien (l'icône par défaut restera)
             } finally {
                 loadingThumbnails.remove(uriStr)
             }
@@ -108,50 +126,33 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun refreshBookmarks() {
         val uri = _uiState.value.currentUri
-        if (uri == null) {
-            _bookmarks.value = emptyList()
-            return
-        }
+        if (uri == null) { _bookmarks.value = emptyList(); return }
         _bookmarks.value = bookmarkStore.getBookmarks(uri)
     }
 
     fun toggleBookmark() {
         val uri = _uiState.value.currentUri ?: return
-        val page = _uiState.value.currentPage
-        bookmarkStore.toggleBookmark(uri, page)
+        bookmarkStore.toggleBookmark(uri, _uiState.value.currentPage)
         refreshBookmarks()
     }
 
     fun searchInCurrentPdf(query: String) {
         val uriStr = _uiState.value.currentUri ?: return
         if (query.isBlank()) return
-
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                isSearching = true,
-                searchResults = emptyList(),
-                lastSearchQuery = query
-            )
+            _uiState.value = _uiState.value.copy(isSearching = true, searchResults = emptyList(), lastSearchQuery = query)
             val results = searchHelper.searchInPdf(Uri.parse(uriStr), query)
-            _uiState.value = _uiState.value.copy(
-                isSearching = false,
-                searchResults = results
-            )
+            _uiState.value = _uiState.value.copy(isSearching = false, searchResults = results)
         }
     }
 
     fun clearSearch() {
-        _uiState.value = _uiState.value.copy(
-            searchResults = emptyList(),
-            lastSearchQuery = "",
-            isSearching = false
-        )
+        _uiState.value = _uiState.value.copy(searchResults = emptyList(), lastSearchQuery = "", isSearching = false)
     }
 
     fun extractTextForCurrentPage(onResult: (String) -> Unit) {
         val uriStr = _uiState.value.currentUri ?: return
         val page = _uiState.value.currentPage
-        
         viewModelScope.launch {
             val text = withContext(Dispatchers.IO) {
                 try {
@@ -164,9 +165,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                     doc.close()
                     inputStream?.close()
                     extractedText.trim()
-                } catch (e: Exception) {
-                    ""
-                }
+                } catch (e: Exception) { "" }
             }
             onResult(text)
         }
@@ -174,7 +173,6 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadToc() {
         val uriStr = _uiState.value.currentUri ?: return
-        
         viewModelScope.launch {
             val toc = withContext(Dispatchers.IO) {
                 val items = mutableListOf<TocItem>()
@@ -182,14 +180,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                     val inputStream = getApplication<Application>().contentResolver.openInputStream(Uri.parse(uriStr))
                     val doc = PDDocument.load(inputStream)
                     val outline = doc.documentCatalog.documentOutline
-                    
-                    if (outline != null) {
-                        extractOutlineItems(outline, items, doc, 0)
-                    }
+                    if (outline != null) extractOutlineItems(outline, items, doc, 0)
                     doc.close()
                     inputStream?.close()
-                } catch (e: Exception) {
-                }
+                } catch (e: Exception) {}
                 items
             }
             _uiState.value = _uiState.value.copy(tocItems = toc)
@@ -201,7 +195,6 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         while (current != null) {
             val title = current.title ?: "Sans titre"
             var pageIndex = -1
-
             val dest = current.destination
             if (dest is PDPageDestination) {
                 pageIndex = doc.pages.indexOf(dest.page)
@@ -211,11 +204,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                     pageIndex = doc.pages.indexOf((action.destination as PDPageDestination).page)
                 }
             }
-
-            if (pageIndex >= 0) {
-                items.add(TocItem(title, pageIndex, level))
-            }
-
+            if (pageIndex >= 0) items.add(TocItem(title, pageIndex, level))
             extractOutlineItems(current, items, doc, level + 1)
             current = current.nextSibling
         }
@@ -225,7 +214,6 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _uiState.value = PdfUiState(isLoading = true)
             val name = getFileName(uri)
-            
             val total = withContext(Dispatchers.IO) {
                 try {
                     val inputStream = getApplication<Application>().contentResolver.openInputStream(uri)
@@ -234,9 +222,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                     doc.close()
                     inputStream?.close()
                     count
-                } catch (e: Exception) {
-                    0
-                }
+                } catch (e: Exception) { 0 }
             }
 
             if (total == 0) {
@@ -247,24 +233,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             val page = startPage.coerceIn(0, (total - 1).coerceAtLeast(0))
             val uriStr = uri.toString()
 
-            recentStore.addOrUpdate(
-                RecentPdf(
-                    uri = uriStr,
-                    fileName = name,
-                    lastPage = page,
-                    totalPages = total,
-                    lastOpened = System.currentTimeMillis()
-                )
-            )
+            recentStore.addOrUpdate(RecentPdf(uriStr, name, page, total, System.currentTimeMillis()))
             refreshRecents()
 
-            _uiState.value = PdfUiState(
-                isLoading = false,
-                fileName = name,
-                currentPage = page,
-                totalPages = total,
-                currentUri = uriStr
-            )
+            _uiState.value = PdfUiState(isLoading = false, fileName = name, currentPage = page, totalPages = total, currentUri = uriStr)
             refreshBookmarks()
             loadToc()
         }
@@ -297,13 +269,9 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun getFileName(uri: Uri): String {
         var name = "Document.pdf"
-        getApplication<Application>().contentResolver.query(
-            uri, null, null, null, null
-        )?.use { cursor ->
+        getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0 && cursor.moveToFirst()) {
-                name = cursor.getString(idx)
-            }
+            if (idx >= 0 && cursor.moveToFirst()) name = cursor.getString(idx)
         }
         return name
     }
