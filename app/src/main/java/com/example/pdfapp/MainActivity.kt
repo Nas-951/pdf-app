@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
@@ -122,6 +123,9 @@ import com.github.barteksc.pdfviewer.PDFView
 import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
 import com.github.barteksc.pdfviewer.util.FitPolicy
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 
 class MainActivity : ComponentActivity() {
@@ -159,11 +163,12 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         }
     }
 
-    // Autorisation de lecture pour Android 8 à 10.
+    // Autorisations de lecture et d'écriture pour les anciennes versions Android.
+    // L'autorisation WRITE est nécessaire pour supprimer des fichiers sur Android 7 à 9.
     val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        if (permissions[Manifest.permission.READ_EXTERNAL_STORAGE] == true) {
             viewModel.scanAllPdfs()
         }
     }
@@ -192,7 +197,11 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             ) {
                 viewModel.scanAllPdfs()
             } else {
-                permissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                val requestedPermissions = mutableListOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+                    requestedPermissions.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                }
+                permissionLauncher.launch(requestedPermissions.toTypedArray())
             }
         }
     }
@@ -240,6 +249,7 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             onNavigateExplorerUp = viewModel::navigateExplorerUp,
             onRefreshExplorer = viewModel::refreshExplorer,
             onOpenExplorerPdf = viewModel::openExplorerPdf,
+            onDeleteExplorerPdf = viewModel::deleteExplorerPdf,
             onLoadThumbnail = viewModel::loadThumbnail,
             onAddPdfsToRecents = viewModel::addPdfsToRecents,
             onResumeRecent = viewModel::resumeRecent,
@@ -275,6 +285,7 @@ fun HomeScreen(
     onNavigateExplorerUp: () -> Unit,
     onRefreshExplorer: () -> Unit,
     onOpenExplorerPdf: (File) -> Unit,
+    onDeleteExplorerPdf: (File) -> Unit,
     onLoadThumbnail: (String) -> Unit,
     onAddPdfsToRecents: (List<File>) -> Unit,
     onResumeRecent: (RecentPdf) -> Unit,
@@ -285,6 +296,7 @@ fun HomeScreen(
     var showFolderDialog by rememberSaveable { mutableStateOf(false) }
     var explorerSearchQuery by rememberSaveable { mutableStateOf("") }
     var selectedPdfPaths by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var filePendingDelete by remember { mutableStateOf<File?>(null) }
     val view = LocalView.current
     val window = (view.context as Activity).window
 
@@ -576,11 +588,33 @@ fun HomeScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                                 fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Normal
                                             )
-                                            Text(
-                                                if (entry.isDirectory) "Dossier" else "Fichier PDF",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
-                                            )
+                                            if (entry.isDirectory) {
+                                                Text(
+                                                    "Dossier",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+                                                )
+                                            } else {
+                                                Text(
+                                                    "Modifié : ${formatNasPdfDate(entry.lastModified())} · ${formatNasPdfSize(entry.length())}",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.60f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (entry.isFile) {
+                                            IconButton(
+                                                onClick = { filePendingDelete = entry },
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Delete,
+                                                    contentDescription = "Supprimer ${entry.name}",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
                                         }
                                     }
                                     HorizontalDivider(
@@ -593,6 +627,26 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    filePendingDelete?.let { file ->
+        AlertDialog(
+            onDismissRequest = { filePendingDelete = null },
+            title = { Text("Supprimer ce PDF ?") },
+            text = { Text("Le fichier « ${file.name} » sera définitivement supprimé du téléphone. Cette action est irréversible.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteExplorerPdf(file)
+                        selectedPdfPaths = selectedPdfPaths - file.absolutePath
+                        filePendingDelete = null
+                    }
+                ) { Text("Supprimer", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { filePendingDelete = null }) { Text("Annuler") }
+            }
+        )
     }
 }
 
@@ -612,6 +666,7 @@ fun TabFichiers(
 ) {
     var selectedAllPdfPaths by rememberSaveable { mutableStateOf(setOf<String>()) }
     val visibleAllPdfs = allPdfs.filter { it.exists() && it.canRead() }
+    val orderedRecents = recents.sortedByDescending { it.lastOpened }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 140.dp),
         contentPadding = PaddingValues(16.dp),
@@ -628,7 +683,7 @@ fun TabFichiers(
                 item { ActionCard("Afficher", Icons.Default.Description) { onOpenPdf() } }
                 item { ActionCard("Favoris", Icons.Default.Star) { onGoToFavoris() } }
                 item { ActionCard("Reprendre", Icons.Default.PlayArrow) { 
-                    recents.firstOrNull()?.let { onResumeRecent(it) } ?: onOpenPdf()
+                    orderedRecents.firstOrNull()?.let { onResumeRecent(it) } ?: onOpenPdf()
                 } }
             }
             Spacer(Modifier.height(16.dp))
@@ -644,7 +699,7 @@ fun TabFichiers(
             }
         }
 
-        items(recents, key = { it.uri }) { recent ->
+        items(orderedRecents, key = { it.uri }) { recent ->
             PdfGridItem(
                 recent = recent,
                 thumbnail = thumbnails[recent.uri],
@@ -721,7 +776,8 @@ fun TabFichiers(
                         modifier = Modifier.weight(1f).clickable { onOpenScannedPdf(file) }.padding(vertical = 8.dp)
                     ) {
                         Text(file.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSecondary)
-                        Text(file.parentFile?.name ?: "Stockage", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${file.parentFile?.name ?: "Stockage"} · ${formatNasPdfSize(file.length())}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Modifié : ${formatNasPdfDate(file.lastModified())}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -768,7 +824,31 @@ fun PdfGridItem(
         Column(modifier = Modifier.padding(12.dp)) {
             Text(text = recent.fileName, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(text = "Page ${recent.lastPage + 1} / ${recent.totalPages}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.6f))
+            Text(text = "Ouvert : ${formatNasPdfDate(recent.lastOpened)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text = formatNasPdfSize(recent.fileSize), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.6f))
         }
+    }
+}
+
+private fun formatNasPdfDate(timestamp: Long): String {
+    if (timestamp <= 0L) return "Date inconnue"
+    return try {
+        SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(timestamp))
+    } catch (_: Exception) {
+        "Date inconnue"
+    }
+}
+
+private fun formatNasPdfSize(bytes: Long): String {
+    if (bytes <= 0L) return "Taille inconnue"
+    val kb = 1024.0
+    val mb = kb * 1024.0
+    val gb = mb * 1024.0
+    return when {
+        bytes >= gb -> String.format(Locale.getDefault(), "%.2f Go", bytes / gb)
+        bytes >= mb -> String.format(Locale.getDefault(), "%.2f Mo", bytes / mb)
+        bytes >= kb -> String.format(Locale.getDefault(), "%.1f Ko", bytes / kb)
+        else -> "$bytes octets"
     }
 }
 
