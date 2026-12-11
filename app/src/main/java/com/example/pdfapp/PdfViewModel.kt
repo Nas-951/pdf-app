@@ -1,14 +1,17 @@
 package com.example.pdfapp
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.interactive.action.PDActionGoTo
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.destination.PDPageDestination
-import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineNode
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
@@ -50,12 +53,57 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     private val _bookmarks = MutableStateFlow<List<Int>>(emptyList())
     val bookmarks = _bookmarks.asStateFlow()
 
+    // ✅ CACHE POUR LES VIGNETTES (Miniatures des PDF)
+    val thumbnails = mutableStateMapOf<String, Bitmap>()
+    private val loadingThumbnails = mutableSetOf<String>()
+
     init {
         refreshRecents()
     }
 
     fun refreshRecents() {
-        _recents.value = recentStore.getAll()
+        val list = recentStore.getAll()
+        _recents.value = list
+        // On lance la génération des vignettes en arrière-plan
+        list.forEach { loadThumbnail(it.uri) }
+    }
+
+    // ✅ FONCTION POUR GÉNÉRER LA MINIATURE
+    fun loadThumbnail(uriStr: String) {
+        if (thumbnails.containsKey(uriStr) || loadingThumbnails.contains(uriStr)) return
+        
+        loadingThumbnails.add(uriStr)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val uri = Uri.parse(uriStr)
+                val pfd = getApplication<Application>().contentResolver.openFileDescriptor(uri, "r")
+                if (pfd != null) {
+                    val renderer = PdfRenderer(pfd)
+                    val page = renderer.openPage(0)
+                    // On crée un petit bitmap (largeur 300px pour être net sur mobile)
+                    val width = 300
+                    val height = (width * (page.height.toFloat() / page.width.toFloat())).toInt()
+                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    
+                    // Fond blanc pour éviter la transparence
+                    val canvas = android.graphics.Canvas(bitmap)
+                    canvas.drawColor(android.graphics.Color.WHITE)
+                    
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    page.close()
+                    renderer.close()
+                    pfd.close()
+                    
+                    withContext(Dispatchers.Main) {
+                        thumbnails[uriStr] = bitmap
+                    }
+                }
+            } catch (e: Exception) {
+                // Si erreur, on ne fait rien (l'icône par défaut restera)
+            } finally {
+                loadingThumbnails.remove(uriStr)
+            }
+        }
     }
 
     private fun refreshBookmarks() {
@@ -100,7 +148,6 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    // ✅ FONCTION TTS RESTAURÉE ICI
     fun extractTextForCurrentPage(onResult: (String) -> Unit) {
         val uriStr = _uiState.value.currentUri ?: return
         val page = _uiState.value.currentPage
@@ -238,6 +285,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeRecent(recent: RecentPdf) {
         recentStore.remove(recent.uri)
+        thumbnails.remove(recent.uri)
         refreshRecents()
     }
 
