@@ -103,6 +103,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -230,6 +231,18 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         }
     }
 
+    var pendingHighlightText by remember { mutableStateOf<String?>(null) }
+    val createHighlightedPdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { destinationUri ->
+        val selectedText = pendingHighlightText
+        pendingHighlightText = null
+        if (destinationUri != null && !selectedText.isNullOrBlank()) {
+            viewModel.saveHighlightedCopy(selectedText, destinationUri) { success, message ->
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     if (state.currentUri == null) {
         HomeScreen(
@@ -271,7 +284,12 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             onJumpToPage = viewModel::setCurrentPage,
             onSearch = viewModel::searchInCurrentPdf,
             onClearSearch = viewModel::clearSearch,
-            onExtractText = viewModel::extractTextForCurrentPage
+            onExtractText = viewModel::extractTextForCurrentPage,
+            onHighlightSelected = { selectedText ->
+                pendingHighlightText = selectedText
+                val baseName = (state.fileName ?: "document.pdf").substringBeforeLast(".")
+                createHighlightedPdfLauncher.launch("${baseName}_surligne.pdf")
+            }
         )
     }
 }
@@ -919,7 +937,8 @@ fun PdfViewerScreen(
     onJumpToPage: (Int) -> Unit, 
     onSearch: (String) -> Unit, 
     onClearSearch: () -> Unit,
-    onExtractText: ((String) -> Unit) -> Unit
+    onExtractText: ((String) -> Unit) -> Unit,
+    onHighlightSelected: (String) -> Unit
 ) {
     var isNightMode by rememberSaveable { mutableStateOf(false) }
     var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
@@ -927,6 +946,8 @@ fun PdfViewerScreen(
     var showTocDialog by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showMenu by remember { mutableStateOf(false) }
+    var selectedText by remember { mutableStateOf("") }
+    var showSelectionDialog by remember { mutableStateOf(false) }
     val isCurrentBookmarked = state.currentPage in bookmarks
     var pdfView by remember { mutableStateOf<PDFView?>(null) }
 
@@ -980,7 +1001,11 @@ fun PdfViewerScreen(
                 isNightMode = isNightMode,
                 searchResults = state.searchResults,
                 onPageChanged = { page -> onJumpToPage(page) },
-                onViewCreated = { pdfView = it }
+                onViewCreated = { pdfView = it },
+                onTextSelected = { text ->
+                    selectedText = text
+                    showSelectionDialog = text.isNotBlank()
+                }
             )
 
             Surface(
@@ -1055,6 +1080,37 @@ fun PdfViewerScreen(
                 }
             }
         }
+    }
+
+    if (showSelectionDialog) {
+        AlertDialog(
+            onDismissRequest = { showSelectionDialog = false },
+            title = { Text("Texte sélectionné") },
+            text = {
+                Text(
+                    selectedText,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Texte sélectionné", selectedText))
+                        showSelectionDialog = false
+                        Toast.makeText(context, "Texte copié", Toast.LENGTH_SHORT).show()
+                    }) { Text("Copier") }
+                    TextButton(onClick = {
+                        showSelectionDialog = false
+                        onHighlightSelected(selectedText)
+                    }) { Text("Surligner") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSelectionDialog = false }) { Text("Annuler") }
+            }
+        )
     }
 
     if (showTocDialog) {
@@ -1158,9 +1214,11 @@ fun PdfAndroidView(
     isNightMode: Boolean,
     searchResults: List<SearchResult>,
     onPageChanged: (Int) -> Unit,
-    onViewCreated: (PDFView) -> Unit
+    onViewCreated: (PDFView) -> Unit,
+    onTextSelected: (String) -> Unit
 ) {
     val latestSearchResults by rememberUpdatedState(searchResults)
+    val latestOnTextSelected by rememberUpdatedState(onTextSelected)
     val searchHighlightPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(105, 255, 220, 0)
@@ -1168,6 +1226,7 @@ fun PdfAndroidView(
         }
     }
 
+    key(uri) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
@@ -1207,14 +1266,10 @@ fun PdfAndroidView(
                     // Sélection du texte par appui long, avec poignées ajustables.
                     .enableTextSelection(true)
                     .selectionPopupEnabled(true)
-                    .selectionPopupText("Copier")
+                    .selectionPopupText("Actions")
                     .onSelectionAction { selectedText ->
                         if (selectedText.isNotBlank()) {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(
-                                ClipData.newPlainText("Texte sélectionné", selectedText)
-                            )
-                            Toast.makeText(context, "Texte copié", Toast.LENGTH_SHORT).show()
+                            latestOnTextSelected(selectedText.trim())
                         }
                     }
                     .load()
@@ -1230,4 +1285,5 @@ fun PdfAndroidView(
             }
         }
     )
+}
 }
