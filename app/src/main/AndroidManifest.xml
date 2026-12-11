@@ -2,26 +2,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
-
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
-
-    <uses-permission
-        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="29" />
-
-    <!-- Accès étendu au stockage Android 11 à 16 -->
+    <!-- Android 11 à 16 -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
-    <!-- Accès au stockage Android 8 à 12 -->
+    <!-- Android 8 à 12 -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
-    <!-- Autorisation d'écriture pour Android 8 à 10 -->
+    <!-- Android 8 à 10 -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
@@ -45,4 +35,5 @@
         </activity>
 
     </application>
+
 </manifest>
