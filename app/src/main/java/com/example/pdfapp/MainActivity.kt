@@ -240,6 +240,8 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             onNavigateExplorerUp = viewModel::navigateExplorerUp,
             onRefreshExplorer = viewModel::refreshExplorer,
             onOpenExplorerPdf = viewModel::openExplorerPdf,
+            onLoadThumbnail = viewModel::loadThumbnail,
+            onAddPdfsToRecents = viewModel::addPdfsToRecents,
             onResumeRecent = viewModel::resumeRecent,
             onOpenScannedPdf = { file -> viewModel.loadPdf(Uri.fromFile(file)) },
             onRemoveRecent = viewModel::removeRecent
@@ -273,12 +275,15 @@ fun HomeScreen(
     onNavigateExplorerUp: () -> Unit,
     onRefreshExplorer: () -> Unit,
     onOpenExplorerPdf: (File) -> Unit,
+    onLoadThumbnail: (String) -> Unit,
+    onAddPdfsToRecents: (List<File>) -> Unit,
     onResumeRecent: (RecentPdf) -> Unit,
     onOpenScannedPdf: (File) -> Unit,
     onRemoveRecent: (RecentPdf) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showFolderDialog by rememberSaveable { mutableStateOf(false) }
+    var explorerSearchQuery by rememberSaveable { mutableStateOf("") }
     var selectedPdfPaths by rememberSaveable { mutableStateOf(setOf<String>()) }
     val view = LocalView.current
     val window = (view.context as Activity).window
@@ -305,8 +310,8 @@ fun HomeScreen(
                         IconButton(onClick = { onOpenExplorer(); showFolderDialog = true }) { 
                             Icon(Icons.Default.Folder, contentDescription = "Parcourir les dossiers", tint = MaterialTheme.colorScheme.onBackground) 
                         }
-                        IconButton(onClick = { }) { 
-                            Icon(Icons.Default.Search, contentDescription = "Rechercher", tint = MaterialTheme.colorScheme.onBackground) 
+                        IconButton(onClick = { onOpenExplorer(); explorerSearchQuery = ""; showFolderDialog = true }) { 
+                            Icon(Icons.Default.Search, contentDescription = "Rechercher des PDF", tint = MaterialTheme.colorScheme.onBackground) 
                         } 
                     }
                 },
@@ -353,7 +358,7 @@ fun HomeScreen(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (selectedTab) {
-                0 -> TabFichiers(recents, allPdfs, thumbnails, onOpenPdf, onResumeRecent, onOpenScannedPdf, onRemoveRecent, isLoading, onGoToFavoris = { selectedTab = 1 })
+                0 -> TabFichiers(recents, allPdfs, thumbnails, onOpenPdf, onResumeRecent, onOpenScannedPdf, onLoadThumbnail, onAddPdfsToRecents, onRemoveRecent, isLoading, onGoToFavoris = { selectedTab = 1 })
                 1 -> TabFavoris(recents, thumbnails, onResumeRecent)
                 2 -> TabOutils()
             }
@@ -422,7 +427,25 @@ fun HomeScreen(
                         TextButton(onClick = { showFolderDialog = false }) { Text("Fermer") }
                     }
 
-                    val visiblePdfs = explorerState.entries.filter { it.isFile && it.extension.equals("pdf", ignoreCase = true) }
+                    val visiblePdfs = if (explorerSearchQuery.isBlank()) {
+                        explorerState.entries.filter { it.isFile && it.extension.equals("pdf", ignoreCase = true) }
+                    } else {
+                        allPdfs.filter {
+                            it.isFile && it.canRead() &&
+                                it.name.contains(explorerSearchQuery.trim(), ignoreCase = true)
+                        }
+                    }
+                    val displayedEntries = if (explorerSearchQuery.isBlank()) explorerState.entries else visiblePdfs
+
+                    OutlinedTextField(
+                        value = explorerSearchQuery,
+                        onValueChange = { explorerSearchQuery = it },
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        singleLine = true,
+                        label = { Text("Rechercher un PDF sur le téléphone") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Rechercher") }
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -438,21 +461,21 @@ fun HomeScreen(
                     }
                     Button(
                         onClick = {
-                            val nextPdf = visiblePdfs.firstOrNull { it.absolutePath in selectedPdfPaths }
-                            if (nextPdf != null) {
-                                selectedPdfPaths = selectedPdfPaths - nextPdf.absolutePath
-                                onOpenExplorerPdf(nextPdf)
-                                showFolderDialog = false
-                            }
+                            val selectedFiles = selectedPdfPaths
+                                .map { File(it) }
+                                .filter { it.isFile && it.name.endsWith(".pdf", ignoreCase = true) }
+                            onAddPdfsToRecents(selectedFiles)
+                            selectedPdfPaths = emptySet()
+                            showFolderDialog = false
                         },
-                        enabled = visiblePdfs.any { it.absolutePath in selectedPdfPaths },
+                        enabled = selectedPdfPaths.isNotEmpty(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Lire le prochain PDF (${visiblePdfs.count { it.absolutePath in selectedPdfPaths }} dans ce dossier)")
+                        Text("Ajouter ${selectedPdfPaths.size} PDF aux récents")
                     }
 
                     Text(
-                        text = explorerState.currentDirectory.absolutePath,
+                        text = if (explorerSearchQuery.isBlank()) explorerState.currentDirectory.absolutePath else "Résultats de recherche sur le téléphone",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                         maxLines = 2,
@@ -477,10 +500,10 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        explorerState.entries.isEmpty() -> {
+                        displayedEntries.isEmpty() -> {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text(
-                                    "Aucun sous-dossier ni PDF dans ce dossier.",
+                                    if (explorerSearchQuery.isBlank()) "Aucun sous-dossier ni PDF dans ce dossier." else "Aucun PDF correspondant à cette recherche.",
                                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
                                     textAlign = TextAlign.Center
                                 )
@@ -489,9 +512,13 @@ fun HomeScreen(
                         else -> {
                             LazyColumn(modifier = Modifier.fillMaxSize()) {
                                 items(
-                                    items = explorerState.entries,
+                                    items = displayedEntries,
                                     key = { it.absolutePath }
                                 ) { entry ->
+                                    if (entry.isFile) {
+                                        val entryUri = Uri.fromFile(entry).toString()
+                                        LaunchedEffect(entry.absolutePath) { onLoadThumbnail(entryUri) }
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -516,12 +543,31 @@ fun HomeScreen(
                                         } else {
                                             Spacer(Modifier.width(48.dp))
                                         }
-                                        Icon(
-                                            imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.Description,
-                                            contentDescription = null,
-                                            tint = if (entry.isDirectory) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(27.dp)
-                                        )
+                                        if (entry.isDirectory) {
+                                            Icon(
+                                                imageVector = Icons.Default.Folder,
+                                                contentDescription = "Dossier",
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                        } else {
+                                            val preview = thumbnails[Uri.fromFile(entry).toString()]
+                                            if (preview != null) {
+                                                Image(
+                                                    bitmap = preview.asImageBitmap(),
+                                                    contentDescription = "Aperçu de ${entry.name}",
+                                                    modifier = Modifier.width(48.dp).height(64.dp),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                            } else {
+                                                Box(
+                                                    modifier = Modifier.width(48.dp).height(64.dp).background(MaterialTheme.colorScheme.secondary, RoundedCornerShape(4.dp)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(Icons.Default.Description, contentDescription = "PDF", tint = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                        }
                                         Spacer(Modifier.width(14.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
@@ -558,6 +604,8 @@ fun TabFichiers(
     onOpenPdf: () -> Unit,
     onResumeRecent: (RecentPdf) -> Unit,
     onOpenScannedPdf: (File) -> Unit,
+    onLoadThumbnail: (String) -> Unit,
+    onAddPdfsToRecents: (List<File>) -> Unit,
     onRemoveRecent: (RecentPdf) -> Unit,
     isLoading: Boolean,
     onGoToFavoris: () -> Unit
@@ -620,10 +668,24 @@ fun TabFichiers(
         }
 
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Text("${selectedAllPdfPaths.size} PDF sélectionné(s). Appuie sur un nom pour le lire.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+            Column {
+                Text("${selectedAllPdfPaths.size} PDF sélectionné(s).", fontSize = 12.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+                Button(
+                    onClick = {
+                        val selectedFiles = visibleAllPdfs.filter { it.absolutePath in selectedAllPdfPaths }
+                        onAddPdfsToRecents(selectedFiles)
+                        selectedAllPdfPaths = emptySet()
+                    },
+                    enabled = visibleAllPdfs.any { it.absolutePath in selectedAllPdfPaths },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                ) {
+                    Text("Ajouter ${selectedAllPdfPaths.size} PDF aux récents")
+                }
+            }
         }
 
         items(visibleAllPdfs, key = { it.absolutePath }) { file ->
+            LaunchedEffect(file.absolutePath) { onLoadThumbnail(Uri.fromFile(file).toString()) }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary),
@@ -633,6 +695,22 @@ fun TabFichiers(
                     modifier = Modifier.fillMaxWidth().padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val preview = thumbnails[Uri.fromFile(file).toString()]
+                    if (preview != null) {
+                        Image(
+                            bitmap = preview.asImageBitmap(),
+                            contentDescription = "Aperçu de ${file.name}",
+                            modifier = Modifier.width(54.dp).height(72.dp),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.width(54.dp).height(72.dp).background(MaterialTheme.colorScheme.background.copy(alpha = 0.3f), RoundedCornerShape(4.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Description, contentDescription = "PDF", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                     Checkbox(
                         checked = file.absolutePath in selectedAllPdfPaths,
                         onCheckedChange = { checked ->
