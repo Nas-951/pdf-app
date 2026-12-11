@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
 fun AppRoot(viewModel: PdfViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
     val recents by viewModel.recents.collectAsState()
+    val allPdfs by viewModel.allPdfs.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
     val explorerState by viewModel.explorerState.collectAsState()
     val context = LocalContext.current
@@ -220,6 +221,7 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             isLoading = state.isLoading,
             error = state.error,
             recents = recents,
+            allPdfs = allPdfs,
             thumbnails = viewModel.thumbnails,
             explorerState = explorerState,
             onOpenPdf = {
@@ -239,6 +241,7 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             onRefreshExplorer = viewModel::refreshExplorer,
             onOpenExplorerPdf = viewModel::openExplorerPdf,
             onResumeRecent = viewModel::resumeRecent,
+            onOpenScannedPdf = { file -> viewModel.loadPdf(Uri.fromFile(file)) },
             onRemoveRecent = viewModel::removeRecent
         )
     } else {
@@ -261,6 +264,7 @@ fun HomeScreen(
     isLoading: Boolean, 
     error: String?, 
     recents: List<RecentPdf>,
+    allPdfs: List<File>,
     thumbnails: Map<String, android.graphics.Bitmap>,
     explorerState: FileExplorerState,
     onOpenPdf: () -> Unit,
@@ -269,7 +273,8 @@ fun HomeScreen(
     onNavigateExplorerUp: () -> Unit,
     onRefreshExplorer: () -> Unit,
     onOpenExplorerPdf: (File) -> Unit,
-    onResumeRecent: (RecentPdf) -> Unit, 
+    onResumeRecent: (RecentPdf) -> Unit,
+    onOpenScannedPdf: (File) -> Unit,
     onRemoveRecent: (RecentPdf) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -348,7 +353,7 @@ fun HomeScreen(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (selectedTab) {
-                0 -> TabFichiers(recents, thumbnails, onOpenPdf, onResumeRecent, onRemoveRecent, isLoading, onGoToFavoris = { selectedTab = 1 })
+                0 -> TabFichiers(recents, allPdfs, thumbnails, onOpenPdf, onResumeRecent, onOpenScannedPdf, onRemoveRecent, isLoading, onGoToFavoris = { selectedTab = 1 })
                 1 -> TabFavoris(recents, thumbnails, onResumeRecent)
                 2 -> TabOutils()
             }
@@ -548,13 +553,17 @@ fun HomeScreen(
 @Composable
 fun TabFichiers(
     recents: List<RecentPdf>,
+    allPdfs: List<File>,
     thumbnails: Map<String, android.graphics.Bitmap>,
-    onOpenPdf: () -> Unit, 
-    onResumeRecent: (RecentPdf) -> Unit, 
-    onRemoveRecent: (RecentPdf) -> Unit, 
+    onOpenPdf: () -> Unit,
+    onResumeRecent: (RecentPdf) -> Unit,
+    onOpenScannedPdf: (File) -> Unit,
+    onRemoveRecent: (RecentPdf) -> Unit,
     isLoading: Boolean,
     onGoToFavoris: () -> Unit
 ) {
+    var selectedAllPdfPaths by rememberSaveable { mutableStateOf(setOf<String>()) }
+    val visibleAllPdfs = allPdfs.filter { it.exists() && it.canRead() }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 140.dp),
         contentPadding = PaddingValues(16.dp),
@@ -578,7 +587,7 @@ fun TabFichiers(
         }
 
         item(span = { GridItemSpan(maxLineSpan) }) {
-            Text(text = "PDF récents", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
+            Text(text = "PDF récemment ouverts", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
         }
 
         if (recents.isEmpty() && !isLoading) {
@@ -589,11 +598,55 @@ fun TabFichiers(
 
         items(recents, key = { it.uri }) { recent ->
             PdfGridItem(
-                recent = recent, 
-                thumbnail = thumbnails[recent.uri], 
-                onClick = { onResumeRecent(recent) }, 
+                recent = recent,
+                thumbnail = thumbnails[recent.uri],
+                onClick = { onResumeRecent(recent) },
                 onRemove = { onRemoveRecent(recent) }
             )
+        }
+
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Tous les PDF du téléphone (${visibleAllPdfs.size})", modifier = Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = {
+                    selectedAllPdfPaths = if (visibleAllPdfs.isNotEmpty() && visibleAllPdfs.all { it.absolutePath in selectedAllPdfPaths }) emptySet() else visibleAllPdfs.map { it.absolutePath }.toSet()
+                }) {
+                    Text(if (visibleAllPdfs.isNotEmpty() && visibleAllPdfs.all { it.absolutePath in selectedAllPdfPaths }) "Tout désélectionner" else "Tout sélectionner")
+                }
+            }
+        }
+
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Text("${selectedAllPdfPaths.size} PDF sélectionné(s). Appuie sur un nom pour le lire.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f))
+        }
+
+        items(visibleAllPdfs, key = { it.absolutePath }) { file ->
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = file.absolutePath in selectedAllPdfPaths,
+                        onCheckedChange = { checked ->
+                            selectedAllPdfPaths = if (checked) selectedAllPdfPaths + file.absolutePath else selectedAllPdfPaths - file.absolutePath
+                        }
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f).clickable { onOpenScannedPdf(file) }.padding(vertical = 8.dp)
+                    ) {
+                        Text(file.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSecondary)
+                        Text(file.parentFile?.name ?: "Stockage", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
         }
 
         item(span = { GridItemSpan(maxLineSpan) }) {
