@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,7 +35,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -90,6 +91,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -145,6 +148,7 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             isLoading = state.isLoading, 
             error = state.error, 
             recents = recents,
+            thumbnails = viewModel.thumbnails,
             onOpenPdf = {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -175,7 +179,8 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
 fun HomeScreen(
     isLoading: Boolean, 
     error: String?, 
-    recents: List<RecentPdf>, 
+    recents: List<RecentPdf>,
+    thumbnails: Map<String, android.graphics.Bitmap>,
     onOpenPdf: () -> Unit, 
     onResumeRecent: (RecentPdf) -> Unit, 
     onRemoveRecent: (RecentPdf) -> Unit
@@ -250,8 +255,8 @@ fun HomeScreen(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when (selectedTab) {
-                0 -> TabFichiers(recents, onOpenPdf, onResumeRecent, onRemoveRecent, isLoading, onGoToFavoris = { selectedTab = 1 })
-                1 -> TabFavoris(recents, onResumeRecent)
+                0 -> TabFichiers(recents, thumbnails, onOpenPdf, onResumeRecent, onRemoveRecent, isLoading, onGoToFavoris = { selectedTab = 1 })
+                1 -> TabFavoris(recents, thumbnails, onResumeRecent)
                 2 -> TabOutils()
             }
         }
@@ -268,10 +273,10 @@ fun HomeScreen(
     }
 }
 
-// ✅ REFONTE DE L'ONGLET FICHIERS AVEC GRILLE
 @Composable
 fun TabFichiers(
-    recents: List<RecentPdf>, 
+    recents: List<RecentPdf>,
+    thumbnails: Map<String, android.graphics.Bitmap>,
     onOpenPdf: () -> Unit, 
     onResumeRecent: (RecentPdf) -> Unit, 
     onRemoveRecent: (RecentPdf) -> Unit, 
@@ -279,13 +284,12 @@ fun TabFichiers(
     onGoToFavoris: () -> Unit
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 140.dp), // S'adapte à la taille de l'écran
+        columns = GridCells.Adaptive(minSize = 140.dp),
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // SECTION 1 : Choisi pour vous (prend toute la largeur)
         item(span = { GridItemSpan(maxLineSpan) }) {
             Text(text = "Choisi pour vous", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
         }
@@ -301,73 +305,92 @@ fun TabFichiers(
             Spacer(Modifier.height(16.dp))
         }
 
-        // SECTION 2 : Titre des récents
         item(span = { GridItemSpan(maxLineSpan) }) {
             Text(text = "PDF récents", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 8.dp))
         }
 
-        // SECTION 3 : Message si vide
         if (recents.isEmpty() && !isLoading) {
             item(span = { GridItemSpan(maxLineSpan) }) { 
                 Text("Aucun fichier récent.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f), modifier = Modifier.padding(16.dp)) 
             }
         }
 
-        // SECTION 4 : La grille de PDF
         items(recents, key = { it.uri }) { recent ->
-            PdfGridItem(recent, onClick = { onResumeRecent(recent) }, onRemove = { onRemoveRecent(recent) })
+            PdfGridItem(
+                recent = recent, 
+                thumbnail = thumbnails[recent.uri], 
+                onClick = { onResumeRecent(recent) }, 
+                onRemove = { onRemoveRecent(recent) }
+            )
         }
 
-        // Espace en bas pour le bouton +
         item(span = { GridItemSpan(maxLineSpan) }) {
             Spacer(Modifier.height(100.dp))
         }
     }
 }
 
-// ✅ NOUVEAU COMPOSANT : Carte PDF pour la grille
+// ✅ LA CARTE AFFICHE MAINTENANT LA VIGNETTE DU PDF
 @Composable
-fun PdfGridItem(recent: RecentPdf, onClick: () -> Unit, onRemove: () -> Unit) {
+fun PdfGridItem(
+    recent: RecentPdf, 
+    thumbnail: android.graphics.Bitmap?,
+    onClick: () -> Unit, 
+    onRemove: () -> Unit
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary),
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(12.dp)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            // Bouton supprimer en haut à droite
+            // Zone de l'image (Vignette ou Icône par défaut)
+            if (thumbnail != null) {
+                Image(
+                    bitmap = thumbnail.asImageBitmap(),
+                    contentDescription = recent.fileName,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.75f), // Ratio hauteur/largeur d'un A4
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.75f)
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.3f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
+                }
+            }
+
+            // Bouton supprimer
             IconButton(
                 onClick = onRemove,
-                modifier = Modifier.align(Alignment.TopEnd).size(32.dp)
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(28.dp)
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.7f), RoundedCornerShape(50))
             ) {
-                Text("×", fontSize = 20.sp, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
+                Text("×", fontSize = 18.sp, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
             }
         }
         
-        Column(
-            modifier = Modifier.padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
-            }
-            Spacer(Modifier.height(12.dp))
+        // Titre et infos en dessous de l'image
+        Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 text = recent.fileName,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(4.dp))
             Text(
                 text = "Page ${recent.lastPage + 1} / ${recent.totalPages}",
                 fontSize = 12.sp,
@@ -378,7 +401,7 @@ fun PdfGridItem(recent: RecentPdf, onClick: () -> Unit, onRemove: () -> Unit) {
 }
 
 @Composable
-fun TabFavoris(recents: List<RecentPdf>, onResumeRecent: (RecentPdf) -> Unit) {
+fun TabFavoris(recents: List<RecentPdf>, thumbnails: Map<String, android.graphics.Bitmap>, onResumeRecent: (RecentPdf) -> Unit) {
     val favoris = recents.filter { it.lastPage > 0 }
     if (favoris.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { 
@@ -393,7 +416,7 @@ fun TabFavoris(recents: List<RecentPdf>, onResumeRecent: (RecentPdf) -> Unit) {
             modifier = Modifier.fillMaxSize()
         ) {
             items(favoris, key = { it.uri }) { recent ->
-                PdfGridItem(recent, onClick = { onResumeRecent(recent) }, onRemove = { })
+                PdfGridItem(recent, thumbnails[recent.uri], onClick = { onResumeRecent(recent) }, onRemove = { })
             }
         }
     }
