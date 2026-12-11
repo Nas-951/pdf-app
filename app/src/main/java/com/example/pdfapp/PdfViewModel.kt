@@ -81,6 +81,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
     val folderPdfs = _folderPdfs.asStateFlow()
 
+    // Tous les PDF détectés sur le téléphone, indépendamment de l'historique de lecture.
+    private val _allPdfs = MutableStateFlow<List<File>>(emptyList())
+    val allPdfs = _allPdfs.asStateFlow()
+
     private val _currentFolderUri = MutableStateFlow<String?>(null)
     val currentFolderUri = _currentFolderUri.asStateFlow()
 
@@ -106,7 +110,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 
             val files = withContext(Dispatchers.IO) {
 
-                val results = mutableListOf<DocumentFile>()
+                val results = mutableListOf<File>()
                 val pending = ArrayDeque<File>()
                 val visited = mutableSetOf<String>()
 
@@ -152,9 +156,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                             file.canRead() &&
                             file.name.endsWith(".pdf", ignoreCase = true)
                         ) {
-                            results.add(
-                                DocumentFile.fromFile(file)
-                            )
+                            results.add(file)
                         }
                     }
                 }
@@ -164,7 +166,8 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
-            _folderPdfs.value = files
+            _allPdfs.value = files
+            _folderPdfs.value = files.map { DocumentFile.fromFile(it) }
         }
     }
 
