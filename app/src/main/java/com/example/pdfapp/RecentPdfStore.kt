@@ -39,7 +39,7 @@ class RecentPdfStore(context: Context) {
         val current = getAll().toMutableList()
         current.removeAll { it.uri == entry.uri }
         current.add(0, entry)
-        save(current.take(20))
+        save(current.take(100))
     }
 
     fun updateProgress(uri: String, lastPage: Int) {
