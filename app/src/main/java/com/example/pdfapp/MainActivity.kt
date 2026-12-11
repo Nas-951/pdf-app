@@ -13,6 +13,7 @@ import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,6 +50,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
@@ -69,8 +71,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
 import androidx.compose.material3.FloatingActionButton
@@ -111,12 +116,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
-import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pdfapp.ui.theme.PdfAppTheme
 import com.github.barteksc.pdfviewer.PDFView
 import com.github.barteksc.pdfviewer.scroll.DefaultScrollHandle
 import com.github.barteksc.pdfviewer.util.FitPolicy
+import java.io.File
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 
 class MainActivity : ComponentActivity() {
@@ -139,8 +144,7 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
     val recents by viewModel.recents.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
-    val folderPdfs by viewModel.folderPdfs.collectAsState()
-    val currentFolderUri by viewModel.currentFolderUri.collectAsState()
+    val explorerState by viewModel.explorerState.collectAsState()
     val context = LocalContext.current
 
     // Retour depuis les paramètres Android (autorisation "Tous les fichiers").
@@ -210,22 +214,6 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         }
     }
 
-    // Sélecteur de dossier conservé comme solution complémentaire.
-    val folderLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                )
-                viewModel.saveFolderUri(uri)
-            } catch (_: Exception) {
-            }
-        }
-    }
 
     if (state.currentUri == null) {
         HomeScreen(
@@ -233,8 +221,7 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             error = state.error,
             recents = recents,
             thumbnails = viewModel.thumbnails,
-            folderPdfs = folderPdfs,
-            currentFolderUri = currentFolderUri,
+            explorerState = explorerState,
             onOpenPdf = {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -246,12 +233,11 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
                 }
                 fileLauncher.launch(intent)
             },
-            onChooseFolder = {
-                folderLauncher.launch(null)
-            },
-            onOpenFolderPdf = { file ->
-                viewModel.loadPdf(file.uri)
-            },
+            onOpenExplorer = viewModel::openFileExplorer,
+            onNavigateExplorer = viewModel::navigateExplorerTo,
+            onNavigateExplorerUp = viewModel::navigateExplorerUp,
+            onRefreshExplorer = viewModel::refreshExplorer,
+            onOpenExplorerPdf = viewModel::openExplorerPdf,
             onResumeRecent = viewModel::resumeRecent,
             onRemoveRecent = viewModel::removeRecent
         )
@@ -276,16 +262,19 @@ fun HomeScreen(
     error: String?, 
     recents: List<RecentPdf>,
     thumbnails: Map<String, android.graphics.Bitmap>,
-    folderPdfs: List<DocumentFile>,
-    currentFolderUri: String?,
-    onOpenPdf: () -> Unit, 
-    onChooseFolder: () -> Unit,
-    onOpenFolderPdf: (DocumentFile) -> Unit,
+    explorerState: FileExplorerState,
+    onOpenPdf: () -> Unit,
+    onOpenExplorer: () -> Unit,
+    onNavigateExplorer: (File) -> Unit,
+    onNavigateExplorerUp: () -> Unit,
+    onRefreshExplorer: () -> Unit,
+    onOpenExplorerPdf: (File) -> Unit,
     onResumeRecent: (RecentPdf) -> Unit, 
     onRemoveRecent: (RecentPdf) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var showFolderDialog by rememberSaveable { mutableStateOf(false) }
+    var selectedPdfPaths by rememberSaveable { mutableStateOf(setOf<String>()) }
     val view = LocalView.current
     val window = (view.context as Activity).window
 
@@ -308,7 +297,7 @@ fun HomeScreen(
                 actions = { 
                     if (selectedTab == 0) {
                         // ✅ Bouton Dossier
-                        IconButton(onClick = { showFolderDialog = true }) { 
+                        IconButton(onClick = { onOpenExplorer(); showFolderDialog = true }) { 
                             Icon(Icons.Default.Folder, contentDescription = "Parcourir les dossiers", tint = MaterialTheme.colorScheme.onBackground) 
                         }
                         IconButton(onClick = { }) { 
@@ -376,48 +365,183 @@ fun HomeScreen(
         }
     }
 
-    // ✅ DIALOGUE DE L'EXPLORATEUR DE FICHIERS
+    // Explorateur de fichiers intégré : aucune ouverture du sélecteur Android.
+    BackHandler(enabled = showFolderDialog) {
+        if (explorerState.canNavigateUp) {
+            onNavigateExplorerUp()
+        } else {
+            showFolderDialog = false
+        }
+    }
+
     if (showFolderDialog) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showFolderDialog = false },
-            title = { Text("Mes Dossiers") },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 400.dp)) {
-                    if (folderPdfs.isEmpty()) {
-                        Text("Aucun dossier sélectionné. Choisissez un dossier pour voir vos PDF.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
-                        Spacer(Modifier.height(16.dp))
-                        Button(onClick = { onChooseFolder(); showFolderDialog = false }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Choisir un dossier")
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (explorerState.canNavigateUp) onNavigateExplorerUp()
+                                else showFolderDialog = false
+                            }
+                        ) {
+                            Icon(
+                                if (explorerState.canNavigateUp) Icons.Default.ArrowBack else Icons.Default.Folder,
+                                contentDescription = if (explorerState.canNavigateUp) "Dossier parent" else "Fermer"
+                            )
                         }
-                    } else {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("${folderPdfs.size} PDF trouvé(s)", fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { onChooseFolder(); showFolderDialog = false }) {
-                                Text("Changer")
+
+                        Text(
+                            "Explorateur de fichiers",
+                            modifier = Modifier.weight(1f),
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        TextButton(onClick = onRefreshExplorer) { Text("Actualiser") }
+                        TextButton(onClick = { showFolderDialog = false }) { Text("Fermer") }
+                    }
+
+                    val visiblePdfs = explorerState.entries.filter { it.isFile && it.extension.equals("pdf", ignoreCase = true) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${selectedPdfPaths.size} PDF sélectionné(s)", modifier = Modifier.weight(1f), fontSize = 13.sp)
+                        TextButton(onClick = {
+                            selectedPdfPaths = if (visiblePdfs.isNotEmpty() && visiblePdfs.all { it.absolutePath in selectedPdfPaths }) {
+                                selectedPdfPaths - visiblePdfs.map { it.absolutePath }.toSet()
+                            } else {
+                                selectedPdfPaths + visiblePdfs.map { it.absolutePath }
+                            }
+                        }) { Text(if (visiblePdfs.isNotEmpty() && visiblePdfs.all { it.absolutePath in selectedPdfPaths }) "Tout désélectionner" else "Tout sélectionner") }
+                    }
+                    Button(
+                        onClick = {
+                            val nextPdf = visiblePdfs.firstOrNull { it.absolutePath in selectedPdfPaths }
+                            if (nextPdf != null) {
+                                selectedPdfPaths = selectedPdfPaths - nextPdf.absolutePath
+                                onOpenExplorerPdf(nextPdf)
+                                showFolderDialog = false
+                            }
+                        },
+                        enabled = visiblePdfs.any { it.absolutePath in selectedPdfPaths },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Lire le prochain PDF (${visiblePdfs.count { it.absolutePath in selectedPdfPaths }} dans ce dossier)")
+                    }
+
+                    Text(
+                        text = explorerState.currentDirectory.absolutePath,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 8.dp, bottom = 12.dp)
+                    )
+
+                    HorizontalDivider()
+
+                    when {
+                        explorerState.isLoading -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        LazyColumn {
-                            items(folderPdfs) { file ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { 
-                                        onOpenFolderPdf(file)
-                                        showFolderDialog = false 
-                                    }.padding(vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(file.name ?: "Sans nom", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        explorerState.error != null -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    explorerState.error,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                        explorerState.entries.isEmpty() -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(
+                                    "Aucun sous-dossier ni PDF dans ce dossier.",
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.65f),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                        else -> {
+                            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                items(
+                                    items = explorerState.entries,
+                                    key = { it.absolutePath }
+                                ) { entry ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (entry.isDirectory) {
+                                                    onNavigateExplorer(entry)
+                                                } else {
+                                                    onOpenExplorerPdf(entry)
+                                                    showFolderDialog = false
+                                                }
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (entry.isFile) {
+                                            Checkbox(
+                                                checked = entry.absolutePath in selectedPdfPaths,
+                                                onCheckedChange = { checked ->
+                                                    selectedPdfPaths = if (checked) selectedPdfPaths + entry.absolutePath else selectedPdfPaths - entry.absolutePath
+                                                }
+                                            )
+                                        } else {
+                                            Spacer(Modifier.width(48.dp))
+                                        }
+                                        Icon(
+                                            imageVector = if (entry.isDirectory) Icons.Default.Folder else Icons.Default.Description,
+                                            contentDescription = null,
+                                            tint = if (entry.isDirectory) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(27.dp)
+                                        )
+                                        Spacer(Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                entry.name,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                fontWeight = if (entry.isDirectory) FontWeight.SemiBold else FontWeight.Normal
+                                            )
+                                            Text(
+                                                if (entry.isDirectory) "Dossier" else "Fichier PDF",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.55f)
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
+                                    )
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f))
                             }
                         }
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { showFolderDialog = false }) { Text("Fermer") } }
-        )
+            }
+        }
     }
 }
 
@@ -821,7 +945,14 @@ fun PdfAndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context ->
             PDFView(context, null).apply {
-                fromUri(Uri.parse(uri))
+                val parsedUri = Uri.parse(uri)
+                val configurator = if (parsedUri.scheme == "file") {
+                    fromFile(File(parsedUri.path ?: throw IllegalArgumentException("Chemin PDF invalide")))
+                } else {
+                    fromUri(parsedUri)
+                }
+
+                configurator
                     .defaultPage(currentPage)
                     .enableSwipe(true)
                     .swipeHorizontal(false)
