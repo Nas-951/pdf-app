@@ -30,11 +30,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -43,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FormatListBulleted
@@ -103,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pdfapp.ui.theme.PdfAppTheme
 import com.github.barteksc.pdfviewer.PDFView
@@ -130,16 +134,26 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
     val recents by viewModel.recents.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
+    val folderPdfs by viewModel.folderPdfs.collectAsState()
+    val currentFolderUri by viewModel.currentFolderUri.collectAsState()
     val context = LocalContext.current
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             result.data?.data?.let { uri ->
-                try { 
-                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) 
-                } catch (_: Exception) {}
+                try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
                 viewModel.loadPdf(uri)
             }
+        }
+    }
+
+    // ✅ Lanceur pour choisir un DOSSIER
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                viewModel.saveFolderUri(uri)
+            } catch (_: Exception) {}
         }
     }
 
@@ -149,13 +163,21 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             error = state.error, 
             recents = recents,
             thumbnails = viewModel.thumbnails,
+            folderPdfs = folderPdfs,
+            currentFolderUri = currentFolderUri,
             onOpenPdf = {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "application/pdf"
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 }
-                launcher.launch(intent)
+                fileLauncher.launch(intent)
+            },
+            onChooseFolder = { folderLauncher.launch(null) },
+            onOpenFolderPdf = { file -> 
+                val uri = file.uri
+                try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+                viewModel.loadPdf(uri)
             },
             onResumeRecent = viewModel::resumeRecent, 
             onRemoveRecent = viewModel::removeRecent
@@ -181,11 +203,16 @@ fun HomeScreen(
     error: String?, 
     recents: List<RecentPdf>,
     thumbnails: Map<String, android.graphics.Bitmap>,
+    folderPdfs: List<DocumentFile>,
+    currentFolderUri: String?,
     onOpenPdf: () -> Unit, 
+    onChooseFolder: () -> Unit,
+    onOpenFolderPdf: (DocumentFile) -> Unit,
     onResumeRecent: (RecentPdf) -> Unit, 
     onRemoveRecent: (RecentPdf) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var showFolderDialog by rememberSaveable { mutableStateOf(false) }
     val view = LocalView.current
     val window = (view.context as Activity).window
 
@@ -207,6 +234,10 @@ fun HomeScreen(
                 },
                 actions = { 
                     if (selectedTab == 0) {
+                        // ✅ Bouton Dossier
+                        IconButton(onClick = { showFolderDialog = true }) { 
+                            Icon(Icons.Default.Folder, contentDescription = "Parcourir les dossiers", tint = MaterialTheme.colorScheme.onBackground) 
+                        }
                         IconButton(onClick = { }) { 
                             Icon(Icons.Default.Search, contentDescription = "Rechercher", tint = MaterialTheme.colorScheme.onBackground) 
                         } 
@@ -271,6 +302,50 @@ fun HomeScreen(
             } 
         }
     }
+
+    // ✅ DIALOGUE DE L'EXPLORATEUR DE FICHIERS
+    if (showFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showFolderDialog = false },
+            title = { Text("Mes Dossiers") },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 400.dp)) {
+                    if (currentFolderUri == null) {
+                        Text("Aucun dossier sélectionné. Choisissez un dossier pour voir vos PDF.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { onChooseFolder(); showFolderDialog = false }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Choisir un dossier")
+                        }
+                    } else {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("${folderPdfs.size} PDF trouvé(s)", fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { onChooseFolder(); showFolderDialog = false }) {
+                                Text("Changer")
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn {
+                            items(folderPdfs) { file ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { 
+                                        onOpenFolderPdf(file)
+                                        showFolderDialog = false 
+                                    }.padding(vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(file.name ?: "Sans nom", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showFolderDialog = false }) { Text("Fermer") } }
+        )
+    }
 }
 
 @Composable
@@ -330,7 +405,6 @@ fun TabFichiers(
     }
 }
 
-// ✅ LA CARTE AFFICHE MAINTENANT LA VIGNETTE DU PDF
 @Composable
 fun PdfGridItem(
     recent: RecentPdf, 
@@ -339,63 +413,33 @@ fun PdfGridItem(
     onRemove: () -> Unit
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary),
         shape = RoundedCornerShape(12.dp)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            // Zone de l'image (Vignette ou Icône par défaut)
             if (thumbnail != null) {
                 Image(
                     bitmap = thumbnail.asImageBitmap(),
                     contentDescription = recent.fileName,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(0.75f), // Ratio hauteur/largeur d'un A4
+                    modifier = Modifier.fillMaxWidth().aspectRatio(0.75f),
                     contentScale = ContentScale.Crop
                 )
             } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(0.75f)
-                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.3f)),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.fillMaxWidth().aspectRatio(0.75f).background(MaterialTheme.colorScheme.background.copy(alpha = 0.3f)), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
                 }
             }
-
-            // Bouton supprimer
             IconButton(
                 onClick = onRemove,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .size(28.dp)
-                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.7f), RoundedCornerShape(50))
+                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(28.dp).background(MaterialTheme.colorScheme.background.copy(alpha = 0.7f), RoundedCornerShape(50))
             ) {
                 Text("×", fontSize = 18.sp, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold)
             }
         }
-        
-        // Titre et infos en dessous de l'image
         Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                text = recent.fileName,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "Page ${recent.lastPage + 1} / ${recent.totalPages}",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.6f)
-            )
+            Text(text = recent.fileName, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text = "Page ${recent.lastPage + 1} / ${recent.totalPages}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.6f))
         }
     }
 }
@@ -480,35 +524,22 @@ fun PdfViewerScreen(
     var isSpeaking by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.currentPage) {
-        if (isSpeaking) { 
-            ttsHelper.stop()
-            isSpeaking = false 
-        }
+        if (isSpeaking) { ttsHelper.stop(); isSpeaking = false }
     }
 
-    DisposableEffect(ttsHelper) { 
-        onDispose { ttsHelper.shutdown() } 
-    }
+    DisposableEffect(ttsHelper) { onDispose { ttsHelper.shutdown() } }
 
     DisposableEffect(isNightMode) {
         val insetsController = WindowCompat.getInsetsController(window, view)
         insetsController.isAppearanceLightNavigationBars = !isNightMode
-        onDispose { 
-            insetsController.isAppearanceLightNavigationBars = false 
-        }
+        onDispose { insetsController.isAppearanceLightNavigationBars = false }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { 
-                    Text(text = state.fileName ?: "Document PDF", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) 
-                },
-                navigationIcon = { 
-                    TextButton(onClick = { ttsHelper.stop(); onClose() }) { 
-                        Text("Fermer", fontSize = 16.sp, fontWeight = FontWeight.Bold) 
-                    } 
-                },
+                title = { Text(text = state.fileName ?: "Document PDF", maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+                navigationIcon = { TextButton(onClick = { ttsHelper.stop(); onClose() }) { Text("Fermer", fontSize = 16.sp, fontWeight = FontWeight.Bold) } },
                 actions = {
                     Button(
                         onClick = { isNightMode = !isNightMode },
@@ -518,9 +549,7 @@ fun PdfViewerScreen(
                         ),
                         shape = RoundedCornerShape(20.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        Text(if (isNightMode) "☀️ Jour" else "🌙 Nuit", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
+                    ) { Text(if (isNightMode) "☀️ Jour" else "🌙 Nuit", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
                     Spacer(Modifier.width(8.dp))
                     Text(text = "${state.currentPage + 1} / ${state.totalPages}", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 8.dp))
                 },
@@ -531,7 +560,6 @@ fun PdfViewerScreen(
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding()) {
-            
             PdfAndroidView(
                 uri = state.currentUri!!,
                 currentPage = state.currentPage,
@@ -541,10 +569,7 @@ fun PdfViewerScreen(
             )
 
             Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp, start = 16.dp, end = 16.dp)
-                    .fillMaxWidth(0.9f),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp, start = 16.dp, end = 16.dp).fillMaxWidth(0.9f),
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
                 tonalElevation = 8.dp
@@ -628,28 +653,15 @@ fun PdfViewerScreen(
                     Column(modifier = Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                         state.tocItems.forEach { item ->
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        onJumpToPage(item.pageIndex)
-                                        pdfView?.jumpTo(item.pageIndex, true)
-                                        showTocDialog = false
-                                    }
-                                    .padding(vertical = 12.dp, horizontal = (item.level * 16).dp),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    onJumpToPage(item.pageIndex)
+                                    pdfView?.jumpTo(item.pageIndex, true)
+                                    showTocDialog = false
+                                }.padding(vertical = 12.dp, horizontal = (item.level * 16).dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = item.title,
-                                    fontSize = if (item.level == 0) 16.sp else 14.sp,
-                                    fontWeight = if (item.level == 0) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (item.level == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = "p. ${item.pageIndex + 1}",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
-                                )
+                                Text(item.title, fontSize = if (item.level == 0) 16.sp else 14.sp, fontWeight = if (item.level == 0) FontWeight.Bold else FontWeight.Normal, color = if (item.level == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground, modifier = Modifier.weight(1f))
+                                Text("p. ${item.pageIndex + 1}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.05f))
                         }
@@ -700,9 +712,7 @@ fun PdfViewerScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     if (state.isSearching) { 
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { 
-                            CircularProgressIndicator() 
-                        } 
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator() } 
                     } else if (state.searchResults.isNotEmpty()) {
                         Text("${state.searchResults.sumOf { it.occurrences }} résultat(s)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.height(8.dp))
