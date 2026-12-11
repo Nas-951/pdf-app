@@ -1,10 +1,15 @@
 package com.example.pdfapp
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.provider.Settings
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -138,29 +143,94 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
     val currentFolderUri by viewModel.currentFolderUri.collectAsState()
     val context = LocalContext.current
 
-    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    // Retour depuis les paramètres Android (autorisation "Tous les fichiers").
+    val settingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            Environment.isExternalStorageManager()
+        ) {
+            viewModel.scanAllPdfs()
+        }
+    }
+
+    // Autorisation de lecture pour Android 8 à 10.
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.scanAllPdfs()
+        }
+    }
+
+    // Demande l'autorisation puis lance automatiquement la recherche des PDF.
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Environment.isExternalStorageManager()) {
+                viewModel.scanAllPdfs()
+            } else {
+                // Ouvre la page système qui liste les applications.
+                // L'utilisateur doit choisir Nas PDF puis activer l'accès.
+                try {
+                    settingsLauncher.launch(
+                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                    )
+                } catch (_: Exception) {
+                    // Si les paramètres ne peuvent pas être ouverts,
+                    // l'utilisateur pourra toujours ouvrir un PDF manuellement.
+                }
+            }
+        } else {
+            if (
+                context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                viewModel.scanAllPdfs()
+            } else {
+                permissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        }
+    }
+
+    // Sélecteur pour ouvrir manuellement un PDF.
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             result.data?.data?.let { uri ->
-                try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (_: Exception) {
+                }
                 viewModel.loadPdf(uri)
             }
         }
     }
 
-    // ✅ Lanceur pour choisir un DOSSIER
-    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    // Sélecteur de dossier conservé comme solution complémentaire.
+    val folderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
         if (uri != null) {
             try {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
                 viewModel.saveFolderUri(uri)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
     }
 
     if (state.currentUri == null) {
         HomeScreen(
-            isLoading = state.isLoading, 
-            error = state.error, 
+            isLoading = state.isLoading,
+            error = state.error,
             recents = recents,
             thumbnails = viewModel.thumbnails,
             folderPdfs = folderPdfs,
@@ -169,27 +239,30 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "application/pdf"
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    )
                 }
                 fileLauncher.launch(intent)
             },
-            onChooseFolder = { folderLauncher.launch(null) },
-            onOpenFolderPdf = { file -> 
-                val uri = file.uri
-                try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
-                viewModel.loadPdf(uri)
+            onChooseFolder = {
+                folderLauncher.launch(null)
             },
-            onResumeRecent = viewModel::resumeRecent, 
+            onOpenFolderPdf = { file ->
+                viewModel.loadPdf(file.uri)
+            },
+            onResumeRecent = viewModel::resumeRecent,
             onRemoveRecent = viewModel::removeRecent
         )
     } else {
         PdfViewerScreen(
-            state = state, 
-            bookmarks = bookmarks, 
+            state = state,
+            bookmarks = bookmarks,
             onClose = viewModel::reset,
-            onToggleBookmark = viewModel::toggleBookmark, 
+            onToggleBookmark = viewModel::toggleBookmark,
             onJumpToPage = viewModel::setCurrentPage,
-            onSearch = viewModel::searchInCurrentPdf, 
+            onSearch = viewModel::searchInCurrentPdf,
             onClearSearch = viewModel::clearSearch,
             onExtractText = viewModel::extractTextForCurrentPage
         )
@@ -310,7 +383,7 @@ fun HomeScreen(
             title = { Text("Mes Dossiers") },
             text = {
                 Column(modifier = Modifier.heightIn(max = 400.dp)) {
-                    if (currentFolderUri == null) {
+                    if (folderPdfs.isEmpty()) {
                         Text("Aucun dossier sélectionné. Choisissez un dossier pour voir vos PDF.", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f))
                         Spacer(Modifier.height(16.dp))
                         Button(onClick = { onChooseFolder(); showFolderDialog = false }, modifier = Modifier.fillMaxWidth()) {
