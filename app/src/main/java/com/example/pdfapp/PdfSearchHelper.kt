@@ -11,6 +11,7 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.text.Normalizer
 
 /**
  * Rectangle de surlignage exprimé en coordonnées relatives à la page (0f à 1f).
@@ -90,6 +91,61 @@ class PdfSearchHelper(private val context: Context) {
             }
 
             results
+        }
+
+    /**
+     * Lit les annotations permanentes de surlignage déjà enregistrées dans le PDF.
+     * Les rectangles sont convertis en coordonnées relatives à la page (0f à 1f)
+     * afin que le lecteur puisse les redessiner quel que soit le niveau de zoom.
+     */
+    suspend fun loadPermanentHighlights(uri: Uri): Map<Int, List<SearchHighlightRect>> =
+        withContext(Dispatchers.IO) {
+            val highlightsByPage = linkedMapOf<Int, MutableList<SearchHighlightRect>>()
+
+            try {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext emptyMap()
+
+                input.use { stream ->
+                    PDDocument.load(stream).use { document ->
+                        for (pageIndex in 0 until document.numberOfPages) {
+                            val page = document.getPage(pageIndex)
+                            val cropBox = page.cropBox
+                            val pageWidth = cropBox.width
+                            val pageHeight = cropBox.height
+
+                            if (pageWidth <= 0f || pageHeight <= 0f) continue
+
+                            for (annotation in page.annotations) {
+                                if (annotation !is PDAnnotationTextMarkup ||
+                                    annotation.subtype != PDAnnotationTextMarkup.SUB_TYPE_HIGHLIGHT
+                                ) {
+                                    continue
+                                }
+
+                                val bounds = annotation.rectangle ?: continue
+                                val left = ((bounds.lowerLeftX - cropBox.lowerLeftX) / pageWidth)
+                                    .coerceIn(0f, 1f)
+                                val right = ((bounds.upperRightX - cropBox.lowerLeftX) / pageWidth)
+                                    .coerceIn(0f, 1f)
+                                val top = ((cropBox.upperRightY - bounds.upperRightY) / pageHeight)
+                                    .coerceIn(0f, 1f)
+                                val bottom = ((cropBox.upperRightY - bounds.lowerLeftY) / pageHeight)
+                                    .coerceIn(0f, 1f)
+
+                                if (right > left && bottom > top) {
+                                    highlightsByPage.getOrPut(pageIndex) { mutableListOf() } +=
+                                        SearchHighlightRect(left, top, right, bottom)
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Un PDF sans annotations lisibles reste affiché normalement.
+            }
+
+            highlightsByPage.mapValues { it.value.toList() }
         }
 
     /**
@@ -195,27 +251,46 @@ class PdfSearchHelper(private val context: Context) {
         val originalIndices: IntArray
     )
 
-    /** Réduit toute suite d'espaces (y compris les espaces insécables) à un espace. */
+    /**
+     * Normalise le texte sans perdre le lien avec les caractères d'origine.
+     * Cela tolère notamment les espaces insécables, les retours à la ligne,
+     * les caractères Unicode de présentation et les ligatures courantes des PDF.
+     */
     private fun normalizeForMatching(value: String): NormalizedText {
         val normalized = StringBuilder()
         val indices = mutableListOf<Int>()
         var pendingSpaceIndex = -1
+        var index = 0
 
-        value.forEachIndexed { index, character ->
-            val isSpace = character.isWhitespace() || Character.isSpaceChar(character)
-            if (isSpace) {
-                if (normalized.isNotEmpty() && pendingSpaceIndex < 0) {
-                    pendingSpaceIndex = index
+        while (index < value.length) {
+            val codePoint = Character.codePointAt(value, index)
+            val originalLength = Character.charCount(codePoint)
+            val originalCharacter = String(Character.toChars(codePoint))
+            val compatible = Normalizer.normalize(originalCharacter, Normalizer.Form.NFKC)
+            val isInvisible = codePoint == 0x00AD || codePoint == 0x200B ||
+                codePoint == 0xFEFF || codePoint == 0x2060
+
+            if (!isInvisible) {
+                compatible.forEach { character ->
+                    val isSpace = character.isWhitespace() || Character.isSpaceChar(character)
+                    if (isSpace) {
+                        if (normalized.isNotEmpty() && pendingSpaceIndex < 0) {
+                            pendingSpaceIndex = index
+                        }
+                    } else {
+                        if (pendingSpaceIndex >= 0) {
+                            normalized.append(' ')
+                            indices += pendingSpaceIndex
+                            pendingSpaceIndex = -1
+                        }
+                        normalized.append(character)
+                        // Une ligature peut produire plusieurs caractères normalisés :
+                        // chacun pointe vers le même caractère du PDF d'origine.
+                        indices += index
+                    }
                 }
-            } else {
-                if (pendingSpaceIndex >= 0) {
-                    normalized.append(' ')
-                    indices += pendingSpaceIndex
-                    pendingSpaceIndex = -1
-                }
-                normalized.append(character)
-                indices += index
             }
+            index += originalLength
         }
 
         return NormalizedText(normalized.toString(), indices.toIntArray())
