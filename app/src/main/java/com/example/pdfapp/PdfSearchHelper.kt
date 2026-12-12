@@ -11,8 +11,6 @@ import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.text.Normalizer
-import java.util.Locale
 
 /**
  * Rectangle de surlignage exprimé en coordonnées relatives à la page (0f à 1f).
@@ -30,16 +28,6 @@ data class SearchResult(
     val occurrences: Int,
     val highlights: List<SearchHighlightRect> = emptyList()
 )
-
-private fun normalizeText(value: String): String {
-    val normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
-        .replace('\u00A0', ' ')
-        .replace('\u202F', ' ')
-        .replace("\u200B", "")
-        .replace("\uFEFF", "")
-        .replace("\u00AD", "")
-    return normalized.lowercase(Locale.ROOT)
-}
 
 class PdfSearchHelper(private val context: Context) {
 
@@ -105,6 +93,56 @@ class PdfSearchHelper(private val context: Context) {
         }
 
     /**
+     * Lit les annotations permanentes de surlignage déjà enregistrées dans le PDF.
+     * Les rectangles sont convertis en coordonnées relatives à la page afin que
+     * le lecteur puisse les redessiner correctement quel que soit le zoom.
+     */
+    suspend fun loadPermanentHighlights(uri: Uri): Map<Int, List<SearchHighlightRect>> =
+        withContext(Dispatchers.IO) {
+            val highlightsByPage = linkedMapOf<Int, MutableList<SearchHighlightRect>>()
+            try {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext emptyMap()
+
+                input.use { stream ->
+                    PDDocument.load(stream).use { document ->
+                        for (pageIndex in 0 until document.numberOfPages) {
+                            val page = document.getPage(pageIndex)
+                            val cropBox = page.cropBox
+                            val pageWidth = cropBox.width
+                            val pageHeight = cropBox.height
+                            if (pageWidth <= 0f || pageHeight <= 0f) continue
+
+                            for (annotation in page.annotations) {
+                                if (annotation !is PDAnnotationTextMarkup ||
+                                    annotation.subtype != PDAnnotationTextMarkup.SUB_TYPE_HIGHLIGHT
+                                ) continue
+
+                                val bounds = annotation.rectangle ?: continue
+                                val left = ((bounds.lowerLeftX - cropBox.lowerLeftX) / pageWidth)
+                                    .coerceIn(0f, 1f)
+                                val right = ((bounds.upperRightX - cropBox.lowerLeftX) / pageWidth)
+                                    .coerceIn(0f, 1f)
+                                val top = ((cropBox.upperRightY - bounds.upperRightY) / pageHeight)
+                                    .coerceIn(0f, 1f)
+                                val bottom = ((cropBox.upperRightY - bounds.lowerLeftY) / pageHeight)
+                                    .coerceIn(0f, 1f)
+
+                                if (right > left && bottom > top) {
+                                    highlightsByPage.getOrPut(pageIndex) { mutableListOf() } +=
+                                        SearchHighlightRect(left, top, right, bottom)
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Un PDF sans annotations lisibles reste affiché normalement.
+            }
+            highlightsByPage.mapValues { it.value.toList() }
+        }
+
+    /**
      * Ajoute dans le PDF des annotations PDF standard de type surlignage.
      * Toutes les occurrences du texte sélectionné sont traitées, page par page.
      * Le document fourni est modifié en mémoire ; l'appelant décide où enregistrer la copie.
@@ -117,8 +155,6 @@ class PdfSearchHelper(private val context: Context) {
         val query = selectedText.trim()
         require(query.isNotBlank()) { "Aucun texte n'a été sélectionné." }
 
-        val normalizedQuery = normalizeText(query).replace(Regex("\\s+"), " ").trim()
-        require(normalizedQuery.isNotBlank()) { "Le texte sélectionné ne contient aucun caractère exploitable." }
         var annotationCount = 0
 
         for (pageNumber in 1..document.numberOfPages) {
@@ -128,16 +164,9 @@ class PdfSearchHelper(private val context: Context) {
             val pageText = stripper.getText(document)
             if (pageText.isBlank()) continue
 
-            val normalizedPage = stripper.normalizedPage(pageText)
-            if (normalizedPage.text.isBlank()) continue
-
-            var matchIndex = normalizedPage.text.indexOf(normalizedQuery)
+            var matchIndex = pageText.indexOf(query, ignoreCase = true)
             while (matchIndex >= 0) {
-                val rectangles = stripper.rectanglesForNormalizedMatch(
-                    matchIndex,
-                    normalizedQuery.length,
-                    normalizedPage
-                )
+                val rectangles = stripper.rectanglesForMatch(matchIndex, query.length)
                 if (rectangles.isNotEmpty()) {
                     val page = document.getPage(pageNumber - 1)
                     require(page.rotation % 360 == 0) {
@@ -176,7 +205,7 @@ class PdfSearchHelper(private val context: Context) {
                     }
                 }
 
-                matchIndex = normalizedPage.text.indexOf(normalizedQuery, matchIndex + 1)
+                matchIndex = pageText.indexOf(query, matchIndex + 1, ignoreCase = true)
             }
         }
 
@@ -237,89 +266,6 @@ class PdfSearchHelper(private val context: Context) {
             positionsByCharacter += null
             lineByCharacter += lineNumber
             lineNumber++
-        }
-
-        data class NormalizedPage(
-            val text: String,
-            val positions: List<TextPosition?>,
-            val lines: List<Int>
-        )
-
-        fun normalizedPage(rawText: String): NormalizedPage {
-            val normalized = StringBuilder()
-            val mappedPositions = mutableListOf<TextPosition?>()
-            val mappedLines = mutableListOf<Int>()
-            var previousWasSpace = false
-
-            for (index in rawText.indices) {
-                val rawChar = rawText[index]
-                val position = positionsByCharacter.getOrNull(index)
-                val line = lineByCharacter.getOrElse(index) { lineNumber }
-                val expanded = normalizeText(rawChar.toString())
-                if (expanded.isEmpty()) continue
-
-                for (character in expanded) {
-                    if (character.isWhitespace()) {
-                        if (!previousWasSpace && normalized.isNotEmpty()) {
-                            normalized.append(' ')
-                            mappedPositions += null
-                            mappedLines += line
-                        }
-                        previousWasSpace = true
-                    } else {
-                        normalized.append(character)
-                        mappedPositions += position
-                        mappedLines += line
-                        previousWasSpace = false
-                    }
-                }
-            }
-
-            while (normalized.isNotEmpty() && normalized.last() == ' ') {
-                normalized.setLength(normalized.length - 1)
-                mappedPositions.removeAt(mappedPositions.lastIndex)
-                mappedLines.removeAt(mappedLines.lastIndex)
-            }
-            return NormalizedPage(normalized.toString(), mappedPositions, mappedLines)
-        }
-
-        fun rectanglesForNormalizedMatch(
-            start: Int,
-            length: Int,
-            normalizedPage: NormalizedPage
-        ): List<SearchHighlightRect> {
-            if (length <= 0 || start < 0 || start + length > normalizedPage.positions.size) {
-                return emptyList()
-            }
-            val positionsByLine = linkedMapOf<Int, MutableList<TextPosition>>()
-            for (index in start until start + length) {
-                val position = normalizedPage.positions[index] ?: continue
-                val line = normalizedPage.lines[index]
-                val linePositions = positionsByLine.getOrPut(line) { mutableListOf() }
-                if (linePositions.none { it === position }) linePositions += position
-            }
-            return rectanglesFromLines(positionsByLine)
-        }
-
-        private fun rectanglesFromLines(
-            positionsByLine: Map<Int, MutableList<TextPosition>>
-        ): List<SearchHighlightRect> = positionsByLine.values.mapNotNull { linePositions ->
-            if (linePositions.isEmpty()) return@mapNotNull null
-            val left = linePositions.minOf { it.xDirAdj }
-            val top = linePositions.minOf { it.yDirAdj }
-            val right = linePositions.maxOf { it.xDirAdj + it.widthDirAdj }
-            val bottom = linePositions.maxOf { it.yDirAdj + it.heightDir }
-            val first = linePositions.first()
-            val rotated = first.rotation == 90 || first.rotation == 270
-            val pageWidth = if (rotated) first.pageHeight else first.pageWidth
-            val pageHeight = if (rotated) first.pageWidth else first.pageHeight
-            if (pageWidth <= 0f || pageHeight <= 0f || right <= left || bottom <= top) return@mapNotNull null
-            SearchHighlightRect(
-                left = (left / pageWidth).coerceIn(0f, 1f),
-                top = (top / pageHeight).coerceIn(0f, 1f),
-                right = (right / pageWidth).coerceIn(0f, 1f),
-                bottom = (bottom / pageHeight).coerceIn(0f, 1f)
-            )
         }
 
         fun rectanglesForMatch(start: Int, length: Int): List<SearchHighlightRect> {
