@@ -93,56 +93,6 @@ class PdfSearchHelper(private val context: Context) {
         }
 
     /**
-     * Lit les annotations permanentes de surlignage déjà enregistrées dans le PDF.
-     * Les rectangles sont convertis en coordonnées relatives à la page afin que
-     * le lecteur puisse les redessiner correctement quel que soit le zoom.
-     */
-    suspend fun loadPermanentHighlights(uri: Uri): Map<Int, List<SearchHighlightRect>> =
-        withContext(Dispatchers.IO) {
-            val highlightsByPage = linkedMapOf<Int, MutableList<SearchHighlightRect>>()
-            try {
-                val input = context.contentResolver.openInputStream(uri)
-                    ?: return@withContext emptyMap()
-
-                input.use { stream ->
-                    PDDocument.load(stream).use { document ->
-                        for (pageIndex in 0 until document.numberOfPages) {
-                            val page = document.getPage(pageIndex)
-                            val cropBox = page.cropBox
-                            val pageWidth = cropBox.width
-                            val pageHeight = cropBox.height
-                            if (pageWidth <= 0f || pageHeight <= 0f) continue
-
-                            for (annotation in page.annotations) {
-                                if (annotation !is PDAnnotationTextMarkup ||
-                                    annotation.subtype != PDAnnotationTextMarkup.SUB_TYPE_HIGHLIGHT
-                                ) continue
-
-                                val bounds = annotation.rectangle ?: continue
-                                val left = ((bounds.lowerLeftX - cropBox.lowerLeftX) / pageWidth)
-                                    .coerceIn(0f, 1f)
-                                val right = ((bounds.upperRightX - cropBox.lowerLeftX) / pageWidth)
-                                    .coerceIn(0f, 1f)
-                                val top = ((cropBox.upperRightY - bounds.upperRightY) / pageHeight)
-                                    .coerceIn(0f, 1f)
-                                val bottom = ((cropBox.upperRightY - bounds.lowerLeftY) / pageHeight)
-                                    .coerceIn(0f, 1f)
-
-                                if (right > left && bottom > top) {
-                                    highlightsByPage.getOrPut(pageIndex) { mutableListOf() } +=
-                                        SearchHighlightRect(left, top, right, bottom)
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                // Un PDF sans annotations lisibles reste affiché normalement.
-            }
-            highlightsByPage.mapValues { it.value.toList() }
-        }
-
-    /**
      * Ajoute dans le PDF des annotations PDF standard de type surlignage.
      * Toutes les occurrences du texte sélectionné sont traitées, page par page.
      * Le document fourni est modifié en mémoire ; l'appelant décide où enregistrer la copie.
@@ -155,7 +105,11 @@ class PdfSearchHelper(private val context: Context) {
         val query = selectedText.trim()
         require(query.isNotBlank()) { "Aucun texte n'a été sélectionné." }
 
+        val normalizedQuery = normalizeForMatching(query).text
+        require(normalizedQuery.isNotBlank()) { "Aucun texte exploitable n'a été sélectionné." }
+
         var annotationCount = 0
+        var textMatchCount = 0
 
         for (pageNumber in 1..document.numberOfPages) {
             val stripper = PositionTrackingStripper()
@@ -164,9 +118,22 @@ class PdfSearchHelper(private val context: Context) {
             val pageText = stripper.getText(document)
             if (pageText.isBlank()) continue
 
-            var matchIndex = pageText.indexOf(query, ignoreCase = true)
+            // On normalise uniquement les espaces pour tolérer les retours à la ligne,
+            // tabulations et espaces multiples ajoutés par l'extraction PDF.
+            // Chaque caractère normalisé garde son index dans le texte original.
+            val normalizedPage = normalizeForMatching(pageText)
+            var matchIndex = normalizedPage.text.indexOf(normalizedQuery, ignoreCase = true)
+
             while (matchIndex >= 0) {
-                val rectangles = stripper.rectanglesForMatch(matchIndex, query.length)
+                textMatchCount++
+                val originalStart = normalizedPage.originalIndices[matchIndex]
+                val lastNormalizedIndex = matchIndex + normalizedQuery.length - 1
+                val originalEnd = normalizedPage.originalIndices[lastNormalizedIndex] + 1
+                val rectangles = stripper.rectanglesForMatch(
+                    originalStart,
+                    originalEnd - originalStart
+                )
+
                 if (rectangles.isNotEmpty()) {
                     val page = document.getPage(pageNumber - 1)
                     require(page.rotation % 360 == 0) {
@@ -205,14 +172,53 @@ class PdfSearchHelper(private val context: Context) {
                     }
                 }
 
-                matchIndex = pageText.indexOf(query, matchIndex + 1, ignoreCase = true)
+                matchIndex = normalizedPage.text.indexOf(
+                    normalizedQuery,
+                    matchIndex + 1,
+                    ignoreCase = true
+                )
             }
         }
 
         check(annotationCount > 0) {
-            "Aucune occurrence exploitable de ce texte n'a été trouvée dans le PDF."
+            if (textMatchCount == 0) {
+                "Le texte sélectionné n'a pas été retrouvé dans le PDF. Vérifie que le texte est bien sélectionnable."
+            } else {
+                "Le texte a été retrouvé ($textMatchCount occurrence(s)), mais ses positions n'ont pas pu être déterminées."
+            }
         }
         return annotationCount
+    }
+
+    private data class NormalizedText(
+        val text: String,
+        val originalIndices: IntArray
+    )
+
+    /** Réduit toute suite d'espaces (y compris les espaces insécables) à un espace. */
+    private fun normalizeForMatching(value: String): NormalizedText {
+        val normalized = StringBuilder()
+        val indices = mutableListOf<Int>()
+        var pendingSpaceIndex = -1
+
+        value.forEachIndexed { index, character ->
+            val isSpace = character.isWhitespace() || Character.isSpaceChar(character)
+            if (isSpace) {
+                if (normalized.isNotEmpty() && pendingSpaceIndex < 0) {
+                    pendingSpaceIndex = index
+                }
+            } else {
+                if (pendingSpaceIndex >= 0) {
+                    normalized.append(' ')
+                    indices += pendingSpaceIndex
+                    pendingSpaceIndex = -1
+                }
+                normalized.append(character)
+                indices += index
+            }
+        }
+
+        return NormalizedText(normalized.toString(), indices.toIntArray())
     }
 
     /**
@@ -262,7 +268,16 @@ class PdfSearchHelper(private val context: Context) {
                 lineByCharacter += lineNumber
             }
 
-            // Le séparateur permet aussi de retrouver une phrase répartie sur deux lignes.
+        }
+
+        override fun writeWordSeparator() {
+            super.writeWordSeparator()
+            positionsByCharacter += null
+            lineByCharacter += lineNumber
+        }
+
+        override fun writeLineSeparator() {
+            super.writeLineSeparator()
             positionsByCharacter += null
             lineByCharacter += lineNumber
             lineNumber++
