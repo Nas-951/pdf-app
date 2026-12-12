@@ -504,67 +504,109 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Enregistre une copie du PDF courant avec un surlignage permanent
-     * pour toutes les occurrences du texte sélectionné.
-     * Le PDF original n'est jamais modifié.
+     * Prépare une copie annotée dans le cache privé de l'application.
+     * Le sélecteur Android n'est ouvert qu'après validation du PDF temporaire.
      */
-    fun saveHighlightedCopy(
+    fun prepareHighlightedCopy(
         selectedText: String,
-        destinationUri: Uri,
-        onResult: (Boolean, String) -> Unit
+        onResult: (File?, Int, String) -> Unit
     ) {
-        val sourceUriString: String? = _uiState.value.currentUri
+        val sourceUriString = _uiState.value.currentUri
         if (sourceUriString.isNullOrBlank()) {
-            onResult(false, "Aucun PDF n'est actuellement ouvert.")
+            onResult(null, 0, "Aucun PDF n'est actuellement ouvert.")
             return
         }
         if (selectedText.isBlank()) {
-            onResult(false, "Aucun texte n'a été sélectionné.")
+            onResult(null, 0, "Aucun texte n'a été sélectionné.")
             return
         }
 
         viewModelScope.launch {
-            // Le type générique explicite évite les ambiguïtés d'inférence Kotlin.
-            val result: Pair<Int?, String> = withContext<Pair<Int?, String>>(Dispatchers.IO) {
+            val result: Triple<File?, Int, String> = withContext(Dispatchers.IO) {
+                var temporaryFile: File? = null
                 try {
-                    val sourceStream: InputStream = openPdfInputStream(Uri.parse(sourceUriString))
+                    val sourceStream = openPdfInputStream(Uri.parse(sourceUriString))
                         ?: throw IllegalStateException("Impossible de lire le PDF original.")
 
-                    val document: PDDocument = PDDocument.load(sourceStream)
-                    sourceStream.close()
-
-                    val annotationCount: Int
-                    try {
-                        annotationCount = searchHelper.addPermanentHighlights(document, selectedText)
-                        val outputStream = getApplication<Application>()
-                            .contentResolver
-                            .openOutputStream(destinationUri, "w")
-                            ?: throw IllegalStateException("Impossible de créer le fichier de destination.")
-
-                        outputStream.use { output ->
-                            document.save(output)
+                    var annotationCount = 0
+                    sourceStream.use { input ->
+                        PDDocument.load(input).use { document ->
+                            annotationCount = searchHelper.addPermanentHighlights(document, selectedText)
+                            temporaryFile = File(
+                                getApplication<Application>().cacheDir,
+                                "nas_pdf_highlight_${System.currentTimeMillis()}.pdf"
+                            )
+                            document.save(temporaryFile!!)
                         }
-                    } finally {
-                        document.close()
                     }
 
-                    Pair<Int?, String>(annotationCount, "")
+                    val prepared = temporaryFile
+                        ?: throw IllegalStateException("Le PDF annoté n'a pas été créé.")
+                    if (!prepared.exists() || prepared.length() <= 5L) {
+                        throw IllegalStateException("Le PDF préparé est vide ou incomplet.")
+                    }
+
+                    // Vérifier que PDFBox peut rouvrir le fichier avant de demander une destination.
+                    PDDocument.load(prepared).use { check(it.numberOfPages > 0) }
+                    Triple(prepared, annotationCount, "")
                 } catch (error: Exception) {
+                    temporaryFile?.delete()
+                    Triple(null, 0, error.message ?: "Erreur pendant la préparation du PDF annoté.")
+                }
+            }
+
+            onResult(result.first, result.second, result.third)
+        }
+    }
+
+    /** Copie le PDF temporaire déjà validé vers l'emplacement choisi par l'utilisateur. */
+    fun copyPreparedHighlight(
+        preparedFile: File,
+        annotationCount: Int,
+        destinationUri: Uri,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result: Pair<Boolean, String> = withContext(Dispatchers.IO) {
+                try {
+                    check(preparedFile.exists() && preparedFile.length() > 5L) {
+                        "Le PDF temporaire n'est plus disponible."
+                    }
+                    val output = getApplication<Application>().contentResolver
+                        .openOutputStream(destinationUri, "w")
+                        ?: throw IllegalStateException("Impossible d'écrire dans le fichier choisi.")
+
+                    var copiedBytes = 0L
+                    output.use { destination ->
+                        preparedFile.inputStream().use { source ->
+                            copiedBytes = source.copyTo(destination)
+                        }
+                        destination.flush()
+                    }
+                    check(copiedBytes > 5L) { "La copie du PDF est vide." }
+
+                    val verificationStream = getApplication<Application>().contentResolver
+                        .openInputStream(destinationUri)
+                        ?: throw IllegalStateException("Impossible de vérifier le PDF enregistré.")
+                    verificationStream.use { input ->
+                        PDDocument.load(input).use { check(it.numberOfPages > 0) }
+                    }
+                    preparedFile.delete()
+                    Pair(true, "$annotationCount surlignage(s) permanent(s) ajouté(s).")
+                } catch (error: Exception) {
+                    preparedFile.delete()
                     try {
                         getApplication<Application>().contentResolver.delete(destinationUri, null, null)
                     } catch (_: Exception) {
                     }
-                    Pair<Int?, String>(null, error.message ?: "Erreur pendant la création du PDF annoté.")
+                    Pair(false, error.message ?: "Erreur pendant l'enregistrement du PDF.")
                 }
             }
 
-            val annotationCount: Int? = result.first
-            if (annotationCount != null) {
+            if (result.first) {
                 loadPdf(destinationUri)
-                onResult(true, "$annotationCount surlignage(s) permanent(s) ajouté(s).")
-            } else {
-                onResult(false, result.second)
             }
+            onResult(result.first, result.second)
         }
     }
 
