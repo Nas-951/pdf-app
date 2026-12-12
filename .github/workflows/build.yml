@@ -11,14 +11,23 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Integrate custom PDF library
+      - name:       - name: Extract modified PDF library
         run: |
           unzip -o NasPDF-integre-poignees-goutte-test.zip \
             "android-pdf-viewer/*" \
             "settings.gradle.kts" \
             "app/build.gradle.kts"
-          sed -i '/id("com.android.application") version "8.11.0" apply false/a\    id("com.android.library") version "8.11.0" apply false' build.gradle.kts
 
+      - name: Configure Gradle plugins
+        run: |
+          cat > build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.11.0" apply false
+              id("com.android.library") version "8.11.0" apply false
+              id("org.jetbrains.kotlin.android") version "2.2.20" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.2.20" apply false
+          }
+          EOF
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
