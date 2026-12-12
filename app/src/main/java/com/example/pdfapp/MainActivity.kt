@@ -231,16 +231,22 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         }
     }
 
-    var pendingHighlightText by remember { mutableStateOf<String?>(null) }
+    var pendingPreparedHighlight by remember { mutableStateOf<File?>(null) }
+    var pendingHighlightCount by remember { mutableStateOf(0) }
     val createHighlightedPdfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { destinationUri ->
-        val selectedText = pendingHighlightText
-        pendingHighlightText = null
-        if (destinationUri != null && !selectedText.isNullOrBlank()) {
-            viewModel.saveHighlightedCopy(selectedText, destinationUri) { success, message ->
+        val preparedFile = pendingPreparedHighlight
+        val annotationCount = pendingHighlightCount
+        pendingPreparedHighlight = null
+        pendingHighlightCount = 0
+
+        if (destinationUri != null && preparedFile != null) {
+            viewModel.copyPreparedHighlight(preparedFile, annotationCount, destinationUri) { _, message ->
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
+        } else {
+            preparedFile?.delete()
         }
     }
 
@@ -286,9 +292,18 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             onClearSearch = viewModel::clearSearch,
             onExtractText = viewModel::extractTextForCurrentPage,
             onHighlightSelected = { selectedText ->
-                pendingHighlightText = selectedText
-                val baseName = (state.fileName ?: "document.pdf").substringBeforeLast(".")
-                createHighlightedPdfLauncher.launch("${baseName}_surligne.pdf")
+                // Préparer et vérifier le PDF AVANT d'ouvrir le sélecteur Android.
+                // Ainsi, aucun fichier vide n'est créé si le texte ne peut pas être retrouvé.
+                viewModel.prepareHighlightedCopy(selectedText) { preparedFile, annotationCount, message ->
+                    if (preparedFile == null) {
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    } else {
+                        pendingPreparedHighlight = preparedFile
+                        pendingHighlightCount = annotationCount
+                        val baseName = (state.fileName ?: "document.pdf").substringBeforeLast(".")
+                        createHighlightedPdfLauncher.launch("${baseName}_surligne.pdf")
+                    }
+                }
             }
         )
     }
