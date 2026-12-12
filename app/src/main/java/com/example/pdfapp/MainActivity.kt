@@ -231,22 +231,16 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         }
     }
 
-    var pendingPreparedHighlight by remember { mutableStateOf<File?>(null) }
-    var pendingHighlightCount by remember { mutableStateOf(0) }
+    var pendingHighlightText by remember { mutableStateOf<String?>(null) }
     val createHighlightedPdfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { destinationUri ->
-        val preparedFile = pendingPreparedHighlight
-        val annotationCount = pendingHighlightCount
-        pendingPreparedHighlight = null
-        pendingHighlightCount = 0
-
-        if (destinationUri != null && preparedFile != null) {
-            viewModel.copyPreparedHighlight(preparedFile, annotationCount, destinationUri) { _, message ->
+        val selectedText = pendingHighlightText
+        pendingHighlightText = null
+        if (destinationUri != null && !selectedText.isNullOrBlank()) {
+            viewModel.saveHighlightedCopy(selectedText, destinationUri) { success, message ->
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             }
-        } else {
-            preparedFile?.delete()
         }
     }
 
@@ -292,18 +286,9 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
             onClearSearch = viewModel::clearSearch,
             onExtractText = viewModel::extractTextForCurrentPage,
             onHighlightSelected = { selectedText ->
-                // Préparer et vérifier le PDF AVANT d'ouvrir le sélecteur Android.
-                // Ainsi, aucun fichier vide n'est créé si le texte ne peut pas être retrouvé.
-                viewModel.prepareHighlightedCopy(selectedText) { preparedFile, annotationCount, message ->
-                    if (preparedFile == null) {
-                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
-                    } else {
-                        pendingPreparedHighlight = preparedFile
-                        pendingHighlightCount = annotationCount
-                        val baseName = (state.fileName ?: "document.pdf").substringBeforeLast(".")
-                        createHighlightedPdfLauncher.launch("${baseName}_surligne.pdf")
-                    }
-                }
+                pendingHighlightText = selectedText
+                val baseName = (state.fileName ?: "document.pdf").substringBeforeLast(".")
+                createHighlightedPdfLauncher.launch("${baseName}_surligne.pdf")
             }
         )
     }
@@ -1234,6 +1219,22 @@ fun PdfAndroidView(
 ) {
     val latestSearchResults by rememberUpdatedState(searchResults)
     val latestOnTextSelected by rememberUpdatedState(onTextSelected)
+    val context = LocalContext.current
+    var permanentHighlights by remember(uri) {
+        mutableStateOf<Map<Int, List<SearchHighlightRect>>>(emptyMap())
+    }
+
+    LaunchedEffect(uri) {
+        permanentHighlights = PdfSearchHelper(context).loadPermanentHighlights(Uri.parse(uri))
+    }
+
+    val latestPermanentHighlights by rememberUpdatedState(permanentHighlights)
+    val permanentHighlightPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(95, 255, 235, 0)
+            style = Paint.Style.FILL
+        }
+    }
     val searchHighlightPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(105, 255, 220, 0)
@@ -1265,6 +1266,18 @@ fun PdfAndroidView(
                     .onPageChange { page, _ -> onPageChanged(page) }
                     // Surlignage des occurrences trouvées dans la page affichée.
                     .onDraw { canvas, pageWidth, pageHeight, displayedPage ->
+                        // Afficher les annotations permanentes enregistrées dans le PDF.
+                        latestPermanentHighlights[displayedPage]?.forEach { highlight ->
+                            canvas.drawRect(
+                                highlight.left * pageWidth,
+                                highlight.top * pageHeight,
+                                highlight.right * pageWidth,
+                                highlight.bottom * pageHeight,
+                                permanentHighlightPaint
+                            )
+                        }
+
+                        // Afficher ensuite les occurrences temporaires de la recherche.
                         val pageResult = latestSearchResults.firstOrNull {
                             it.pageIndex == displayedPage
                         }
