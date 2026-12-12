@@ -11,7 +11,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name:       - name: Extract modified PDF library
+      - name: Extract modified PDF library
         run: |
           unzip -o NasPDF-integre-poignees-goutte-test.zip \
             "android-pdf-viewer/*" \
