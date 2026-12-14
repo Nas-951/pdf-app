@@ -1,0 +1,314 @@
+package com.example.pdfapp
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.view.MotionEvent
+import android.widget.Toast
+import com.infomaniak.lib.pdfview.PDFView
+
+/**
+ * PDFView that captures touch gestures only while freehand drawing is active.
+ * Strokes are currently kept in memory and rendered through onDrawAll.
+ */
+class DrawingPDFView(
+    context: Context,
+    private val coordinateMapper: PdfPageCoordinateMapper
+) : PDFView(context, null) {
+
+    private data class Stroke(
+        val pageIndex: Int,
+        val color: Int,
+        val points: MutableList<Pair<Float, Float>>
+    )
+
+    private val strokeLock = Any()
+    private val strokes = mutableListOf<Stroke>()
+    private var permanentStrokes: List<NormalizedInkStroke> = emptyList()
+    private var activeStroke: Stroke? = null
+    private var ignoreMultiTouchGesture = false
+    /** True after a second pointer joins: the complete gesture is delegated to PDFView. */
+    private var forwardingMultiTouchGesture = false
+    private var firstPointerDownX = 0f
+    private var firstPointerDownY = 0f
+    private var firstPointerDownTime = 0L
+    private var drawingEnabled = false
+    private var drawingColor: Int = android.graphics.Color.RED
+    private var pipetteEnabled = false
+    private var pipetteGestureActive = false
+    private var onPipetteColorPicked: ((Int) -> Unit)? = null
+    private var rotatedPageIndices: Set<Int>? = null
+
+    /** null means orientation metadata could not be checked; drawing is refused safely. */
+    fun setRotatedPageIndices(indices: Set<Int>?) {
+        rotatedPageIndices = indices?.toSet()
+    }
+
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.RED
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    /** Change the color used by strokes started after this call. */
+    fun setDrawingColor(color: Int) {
+        if (drawingColor == color) return
+        drawingColor = color
+    }
+
+    /** Configure one-shot color sampling from the currently rendered PDF view. */
+    fun setPipetteEnabled(enabled: Boolean, onColorPicked: ((Int) -> Unit)?) {
+        pipetteEnabled = enabled
+        onPipetteColorPicked = onColorPicked
+    }
+
+    /** Sample the exact displayed pixel without allocating a full-page screenshot. */
+    private fun sampleDisplayedColor(x: Float, y: Float): Int? {
+        if (width <= 0 || height <= 0 || x < 0f || y < 0f || x >= width || y >= height) return null
+        val pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        return try {
+            val canvas = Canvas(pixel)
+            canvas.translate(-x, -y)
+            // The one-pixel bitmap clips drawing to the sampled screen coordinate.
+            draw(canvas)
+            val sampled = pixel.getPixel(0, 0)
+            val alpha = android.graphics.Color.alpha(sampled)
+            if (alpha == 0) null else if (alpha == 255) {
+                android.graphics.Color.rgb(
+                    android.graphics.Color.red(sampled),
+                    android.graphics.Color.green(sampled),
+                    android.graphics.Color.blue(sampled)
+                )
+            } else {
+                // The PDF page is displayed over the reader's light page background.
+                val background = android.graphics.Color.WHITE
+                val inverse = 255 - alpha
+                android.graphics.Color.rgb(
+                    (android.graphics.Color.red(sampled) * alpha + android.graphics.Color.red(background) * inverse) / 255,
+                    (android.graphics.Color.green(sampled) * alpha + android.graphics.Color.green(background) * inverse) / 255,
+                    (android.graphics.Color.blue(sampled) * alpha + android.graphics.Color.blue(background) * inverse) / 255
+                )
+            }
+        } catch (_: RuntimeException) {
+            null
+        } finally {
+            pixel.recycle()
+        }
+    }
+
+    /** Enable or disable freehand mode without changing the normal reader behavior. */
+    fun setDrawingEnabled(enabled: Boolean) {
+        if (drawingEnabled == enabled) return
+        drawingEnabled = enabled
+        if (enabled) {
+            setSwipeEnabled(false)
+            enableTextSelection(false)
+        } else {
+            synchronized(strokeLock) {
+                activeStroke?.let(strokes::remove)
+                activeStroke = null
+            }
+            ignoreMultiTouchGesture = false
+            forwardingMultiTouchGesture = false
+            setSwipeEnabled(true)
+            enableTextSelection(true)
+        }
+        invalidate()
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // A pipette gesture is a one-shot tap and never enters the drawing/zoom handlers.
+        if (pipetteGestureActive) {
+            if (event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                pipetteGestureActive = false
+            }
+            return true
+        }
+        if (pipetteEnabled && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            pipetteGestureActive = true
+            pipetteEnabled = false
+            val pagePoint = coordinateMapper.mapViewPoint(event.x, event.y)
+            val sampledColor = if (pagePoint != null) sampleDisplayedColor(event.x, event.y) else null
+            if (sampledColor != null) {
+                drawingColor = sampledColor
+                onPipetteColorPicked?.invoke(sampledColor)
+                Toast.makeText(context, "Couleur prélevée", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Impossible de prélever cette couleur. Réessaie sur la page PDF.", Toast.LENGTH_SHORT).show()
+            }
+            return true
+        }
+        if (!drawingEnabled) return super.dispatchTouchEvent(event)
+
+        // Once a second finger joins, let the library's own ScaleGestureDetector and
+        // GestureDetector handle the whole multi-touch stream. Do not resume drawing
+        // when only one finger remains: wait for the final ACTION_UP/CANCEL.
+        if (forwardingMultiTouchGesture) {
+            val handled = super.dispatchTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                forwardingMultiTouchGesture = false
+                ignoreMultiTouchGesture = false
+            }
+            return handled
+        }
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                ignoreMultiTouchGesture = false
+                firstPointerDownX = event.x
+                firstPointerDownY = event.y
+                firstPointerDownTime = event.downTime
+                val pagePoint = coordinateMapper.mapViewPoint(event.x, event.y)
+                val knownRotatedPages = rotatedPageIndices
+                if (pagePoint != null && knownRotatedPages == null) {
+                    Toast.makeText(
+                        context,
+                        "Orientation du PDF non vérifiée : dessin indisponible pour le moment.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else if (pagePoint != null && pagePoint.pageIndex in knownRotatedPages.orEmpty()) {
+                    Toast.makeText(
+                        context,
+                        "Cette page est tournée. Le dessin y est temporairement désactivé.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                synchronized(strokeLock) {
+                    activeStroke = if (pagePoint != null && knownRotatedPages != null &&
+                        pagePoint.pageIndex !in knownRotatedPages) {
+                        Stroke(pagePoint.pageIndex, drawingColor, mutableListOf(pagePoint.x to pagePoint.y)).also(strokes::add)
+                    } else null
+                }
+                invalidate()
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // Cancel the unfinished ink stroke. PDFView's touch detectors need an
+                // ACTION_DOWN before ACTION_POINTER_DOWN, but the original first DOWN
+                // was intentionally consumed by drawing mode. Replay that initial DOWN
+                // to the superclass, then forward this event and the rest of the stream.
+                synchronized(strokeLock) {
+                    activeStroke?.let(strokes::remove)
+                    activeStroke = null
+                }
+                ignoreMultiTouchGesture = true
+                forwardingMultiTouchGesture = true
+                val firstPointerDown = MotionEvent.obtain(
+                    firstPointerDownTime,
+                    firstPointerDownTime,
+                    MotionEvent.ACTION_DOWN,
+                    firstPointerDownX,
+                    firstPointerDownY,
+                    event.metaState
+                )
+                try {
+                    super.dispatchTouchEvent(firstPointerDown)
+                } finally {
+                    firstPointerDown.recycle()
+                }
+                invalidate()
+                return super.dispatchTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (ignoreMultiTouchGesture || event.pointerCount > 1) return true
+                val point = coordinateMapper.mapViewPoint(event.x, event.y)
+                synchronized(strokeLock) {
+                    val stroke = activeStroke
+                    if (stroke != null && point != null && point.pageIndex == stroke.pageIndex) {
+                        val last = stroke.points.lastOrNull()
+                        if (last == null || distanceSquared(last.first, last.second, point.x, point.y) >= 0.0000025f) {
+                            stroke.points.add(point.x to point.y)
+                        }
+                    }
+                }
+                invalidate()
+            }
+
+            MotionEvent.ACTION_UP -> {
+                if (ignoreMultiTouchGesture) {
+                    ignoreMultiTouchGesture = false
+                    return true
+                }
+                val point = coordinateMapper.mapViewPoint(event.x, event.y)
+                synchronized(strokeLock) {
+                    val stroke = activeStroke
+                    if (stroke != null && point != null && point.pageIndex == stroke.pageIndex) {
+                        stroke.points.add(point.x to point.y)
+                    }
+                    activeStroke = null
+                }
+                invalidate()
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                synchronized(strokeLock) {
+                    activeStroke?.let(strokes::remove)
+                    activeStroke = null
+                }
+                ignoreMultiTouchGesture = false
+                invalidate()
+            }
+        }
+        // A single-pointer stroke remains exclusively owned by this view.
+        return true
+    }
+
+    /** Replace the strokes reloaded from the PDF without changing new unsaved strokes. */
+    fun setPermanentStrokes(loaded: List<NormalizedInkStroke>) {
+        synchronized(strokeLock) {
+            if (permanentStrokes == loaded) return
+            permanentStrokes = loaded.map { it.copy(points = it.points.toList()) }
+        }
+        invalidate()
+    }
+
+    /** Return a stable copy of all new strokes for the later PDF-save operation. */
+    fun snapshotStrokes(): List<NormalizedInkStroke> = synchronized(strokeLock) {
+        strokes.map { stroke ->
+            NormalizedInkStroke(stroke.pageIndex, stroke.points.toList(), stroke.color)
+        }
+    }
+
+    /** Called from PDFView's onDrawAll callback, where the canvas is page-local. */
+    fun drawStrokesOnPage(canvas: Canvas, pageWidth: Float, pageHeight: Float, pageIndex: Int) {
+        val pageStrokes = synchronized(strokeLock) {
+            val saved = permanentStrokes.filter { it.pageIndex == pageIndex }
+            val unsaved = strokes.filter { it.pageIndex == pageIndex }.map { stroke ->
+                NormalizedInkStroke(stroke.pageIndex, stroke.points.toList(), stroke.color)
+            }
+            saved + unsaved
+        }
+        pageStrokes.forEach { stroke ->
+            val points = stroke.points
+            if (points.isEmpty()) return@forEach
+            val path = Path().apply {
+                moveTo(points.first().first * pageWidth, points.first().second * pageHeight)
+                if (points.size == 1) {
+                    lineTo(points.first().first * pageWidth + 0.1f, points.first().second * pageHeight + 0.1f)
+                } else {
+                    points.drop(1).forEach { (x, y) -> lineTo(x * pageWidth, y * pageHeight) }
+                }
+            }
+            val paint = Paint(strokePaint).apply {
+                color = stroke.color
+                if (stroke.widthFraction > 0f && stroke.widthFraction.isFinite()) {
+                    strokeWidth = (pageWidth * stroke.widthFraction).coerceAtLeast(0.5f)
+                }
+            }
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    private fun distanceSquared(x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        val dx = x2 - x1
+        val dy = y2 - y1
+        return dx * dx + dy * dy
+    }
+}
