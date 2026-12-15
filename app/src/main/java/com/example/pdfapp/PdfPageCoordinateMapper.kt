@@ -25,7 +25,10 @@ data class NormalizedInkStroke(
     /** Airbrush diameter as a fraction of page width. */
     val airbrushSizeFraction: Float = 0.025f,
     /** Airbrush particle density/opacity control in the 0..1 range. */
-    val airbrushIntensity: Float = 0.55f
+    val airbrushIntensity: Float = 0.55f,
+    /** Identifies the source PDF annotation and path for safe editing. */
+    val sourceAnnotationId: String? = null,
+    val sourcePathIndex: Int? = null
 )
 
 class PdfPageCoordinateMapper {
