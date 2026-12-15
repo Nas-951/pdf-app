@@ -90,6 +90,10 @@ object PdfInkAnnotationWriter {
                 annotation.color = PDColor(floatArrayOf(red, green, blue), PDDeviceRGB.INSTANCE)
                 annotation.constantOpacity = 1f
                 annotation.contents = if (stroke.toolType == "AIRBRUSH") "Dessin Nas PDF - Aérographe" else "Dessin Nas PDF"
+                // Marqueur propriétaire explicite : ne jamais confondre nos traits avec
+                // les annotations Ink créées par une autre application.
+                annotation.cosObject.setString(COSName.getPDFName("NasOwner"), "NAS_PDF_PRO")
+                annotation.cosObject.setString(COSName.getPDFName("NasId"), java.util.UUID.randomUUID().toString())
                 if (stroke.toolType == "AIRBRUSH") {
                     annotation.cosObject.setName(COSName.getPDFName("NasTool"), "AIRBRUSH")
                     annotation.cosObject.setFloat(COSName.getPDFName("NasAirbrushSize"), stroke.airbrushSizeFraction)
@@ -197,6 +201,41 @@ object PdfInkAnnotationWriter {
             }
             pageInventory.toSortedMap()
         }
+    }
+
+    /**
+     * Inventory of annotations not owned by NAS PDF PRO. This lets replacement
+     * validate foreign annotations by page, subtype, contents, rectangle and
+     * normal-appearance presence, rather than relying on a global count only.
+     */
+    fun foreignAnnotationInventory(document: PDDocument): List<Map<String, Int>> {
+        return (0 until document.numberOfPages).map { pageIndex ->
+            val pageInventory = mutableMapOf<String, Int>()
+            for (annotation in document.getPage(pageIndex).annotations) {
+                if (isNasOwnedInkAnnotation(annotation)) continue
+                val rectangle = annotation.rectangle
+                val rectangleKey = if (rectangle == null) "no-rect" else listOf(
+                    rectangle.lowerLeftX, rectangle.lowerLeftY,
+                    rectangle.upperRightX, rectangle.upperRightY
+                ).joinToString(",") { String.format(java.util.Locale.US, "%.3f", it) }
+                val subtype = annotation.subtype ?: ""
+                val contents = annotation.contents ?: ""
+                val appearance = annotation.cosObject.getDictionaryObject(COSName.AP) as? COSDictionary
+                val normalAppearance = appearance?.getDictionaryObject(COSName.N)
+                val hasNormalAppearance = normalAppearance is COSStream || normalAppearance is COSDictionary
+                val signature = "$subtype#${contents.length}:$contents#$rectangleKey#normalAppearance=$hasNormalAppearance"
+                pageInventory[signature] = (pageInventory[signature] ?: 0) + 1
+            }
+            pageInventory.toSortedMap()
+        }
+    }
+
+    private fun isNasOwnedInkAnnotation(annotation: com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation): Boolean {
+        if (annotation.cosObject.getNameAsString(COSName.SUBTYPE) != "Ink") return false
+        val owner = annotation.cosObject.getString(COSName.getPDFName("NasOwner"))
+        val contents = annotation.contents ?: ""
+        return owner == "NAS_PDF_PRO" || contents == "Dessin Nas PDF" ||
+            contents == "Dessin Nas PDF - Aérographe"
     }
 
     /** Requires the same annotation fingerprints, with the same multiplicity, on every page. */
