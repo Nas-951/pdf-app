@@ -1084,7 +1084,6 @@ fun PdfViewerScreen(
         controlsActivity++
     }
 
-    val context = LocalContext.current
     val view = LocalView.current
     val window = (view.context as Activity).window
 
