@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.RectF
 import android.graphics.Color
 import android.net.Uri
+import java.io.File
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.color.PDColor
@@ -37,6 +38,49 @@ data class SearchResult(
 )
 
 class PdfSearchHelper(private val context: Context) {
+
+    /**
+     * Crée une copie de travail destinée uniquement à l'affichage dans PDFView.
+     * Seules les annotations Ink identifiées comme appartenant à NAS PDF PRO
+     * (y compris les deux anciennes étiquettes historiques) sont retirées.
+     * Le PDF source n'est jamais modifié.
+     */
+    suspend fun createDisplayCopyWithoutNasInk(uri: Uri): File? =
+        withContext(Dispatchers.IO) {
+            var output: File? = null
+            try {
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: return@withContext null
+                input.use { stream ->
+                    PDDocument.load(stream).use { document ->
+                        for (page in document.pages) {
+                            val annotations = page.annotations
+                            val nasInk = annotations.filter { annotation ->
+                                if (annotation.cosObject.getNameAsString(COSName.SUBTYPE) != "Ink") {
+                                    false
+                                } else {
+                                    val dictionary = annotation.cosObject
+                                    val owner = dictionary.getString(COSName.getPDFName("NasOwner"))
+                                    val contents = (annotation as? PDAnnotationMarkup)?.contents.orEmpty()
+                                    owner == "NAS_PDF_PRO" ||
+                                        contents == "Dessin Nas PDF" ||
+                                        contents == "Dessin Nas PDF - Aérographe"
+                                }
+                            }
+                            // Remove only the exact NAS-owned annotation objects.
+                            annotations.removeAll(nasInk.toSet())
+                        }
+                        output = File(context.cacheDir, "nas_pdf_display_${System.nanoTime()}.pdf")
+                        document.save(output!!)
+                    }
+                }
+                output?.takeIf { it.exists() && it.length() > 5L }
+            } catch (_: Exception) {
+                output?.delete()
+                null
+            }
+        }
+
 
     suspend fun searchInPdf(uri: Uri, query: String): List<SearchResult> =
         withContext(Dispatchers.IO) {
@@ -243,6 +287,21 @@ class PdfSearchHelper(private val context: Context) {
             }
         }
 
+    /** Compte les annotations NAS dans le PDF source pour valider le chargement graphique. */
+    suspend fun countNasOwnedInkAnnotations(uri: Uri): Int? =
+        withContext(Dispatchers.IO) {
+            try {
+                val input = context.contentResolver.openInputStream(uri) ?: return@withContext null
+                input.use { stream ->
+                    PDDocument.load(stream).use { document ->
+                        document.pages.sumOf { page -> page.annotations.count { isNasOwnedInk(it) } }
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
     /**
      * Recharge les dessins permanents depuis les annotations Ink du PDF.
      * Les points sont reconvertis en proportions de page (origine en haut à gauche).
@@ -265,11 +324,29 @@ class PdfSearchHelper(private val context: Context) {
                             val width = crop.width
                             val height = crop.height
                             if (width <= 0f || height <= 0f) continue
-                            for (annotation in page.annotations) {
+                            for ((annotationIndex, annotation) in page.annotations.withIndex()) {
                                 if (annotation.cosObject.getNameAsString(COSName.SUBTYPE) != "Ink") continue
                                 val markup = annotation as? PDAnnotationMarkup ?: continue
+                                // Les fichiers historiques n'avaient pas NasOwner : leurs
+                                // anciennes étiquettes Contents servent de compatibilité.
+                                val dictionary = markup.cosObject
+                                val owner = dictionary.getString(COSName.getPDFName("NasOwner"))
+                                val contents = markup.contents.orEmpty()
+                                val isNasInk = owner == "NAS_PDF_PRO" ||
+                                    contents == "Dessin Nas PDF" ||
+                                    contents == "Dessin Nas PDF - Aérographe"
+                                if (!isNasInk) continue
+                                val annotationId = dictionary.getString(COSName.getPDFName("NasId"))
+                                    ?: dictionary.getString(COSName.getPDFName("NM"))
+                                    ?: "legacy-page-${pageIndex + 1}-annotation-$annotationIndex"
+                                val toolType = dictionary.getNameAsString(COSName.getPDFName("NasTool"))
+                                    ?: if (contents.endsWith("Aérographe")) "AIRBRUSH" else "PENCIL"
+                                val airbrushSize = (dictionary.getDictionaryObject(COSName.getPDFName("NasAirbrushSize")) as? COSNumber)
+                                    ?.floatValue()?.takeIf { it.isFinite() } ?: 0.025f
+                                val airbrushIntensity = (dictionary.getDictionaryObject(COSName.getPDFName("NasAirbrushIntensity")) as? COSNumber)
+                                    ?.floatValue()?.takeIf { it.isFinite() }?.coerceIn(0.1f, 1f) ?: 0.55f
                                 val inkPaths = markup.inkList ?: continue
-                                for (path in inkPaths) {
+                                for ((pathIndex, path) in inkPaths.withIndex()) {
                                     if (path.size < 2) continue
                                     val points = mutableListOf<Pair<Float, Float>>()
                                     var i = 0
@@ -308,7 +385,12 @@ class PdfSearchHelper(private val context: Context) {
                                             pageIndex,
                                             points,
                                             styledColor,
-                                            (borderWidth / displayedPageWidth).coerceIn(0f, 0.05f)
+                                            (borderWidth / displayedPageWidth).coerceIn(0f, 0.05f),
+                                            toolType,
+                                            airbrushSize,
+                                            airbrushIntensity,
+                                            annotationId,
+                                            pathIndex
                                         )
                                     }
                                 }
@@ -366,6 +448,48 @@ class PdfSearchHelper(private val context: Context) {
         val legacyWidth = (border?.takeIf { it.size() >= 3 }?.getObject(2) as? COSNumber)
             ?.floatValue()
         return legacyWidth?.takeIf { it.isFinite() && it > 0f } ?: 1f
+    }
+
+    /** Identifie exclusivement les annotations Ink appartenant à NAS PDF PRO. */
+    fun isNasOwnedInk(annotation: com.tom_roush.pdfbox.pdmodel.interactive.annotation.PDAnnotation): Boolean {
+        if (annotation.cosObject.getNameAsString(COSName.SUBTYPE) != "Ink") return false
+        val owner = annotation.cosObject.getString(COSName.getPDFName("NasOwner"))
+        val contents = (annotation as? PDAnnotationMarkup)?.contents.orEmpty()
+        return owner == "NAS_PDF_PRO" ||
+            contents == "Dessin Nas PDF" ||
+            contents == "Dessin Nas PDF - Aérographe"
+    }
+
+    /** Supprime uniquement les Ink NAS identifiés, sans toucher aux Ink étrangers. */
+    fun removeNasOwnedInkAnnotations(document: PDDocument): Int {
+        var removed = 0
+        for (pageIndex in 0 until document.numberOfPages) {
+            val annotations = document.getPage(pageIndex).annotations
+            val owned = annotations.filter { isNasOwnedInk(it) }
+            if (owned.isNotEmpty()) {
+                annotations.removeAll(owned.toSet())
+                removed += owned.size
+            }
+        }
+        return removed
+    }
+
+    fun countNasOwnedInkAnnotations(document: PDDocument): Int {
+        var count = 0
+        for (pageIndex in 0 until document.numberOfPages) {
+            count += document.getPage(pageIndex).annotations.count { isNasOwnedInk(it) }
+        }
+        return count
+    }
+
+    fun countForeignInkAnnotations(document: PDDocument): Int {
+        var count = 0
+        for (pageIndex in 0 until document.numberOfPages) {
+            count += document.getPage(pageIndex).annotations.count {
+                it.cosObject.getNameAsString(COSName.SUBTYPE) == "Ink" && !isNasOwnedInk(it)
+            }
+        }
+        return count
     }
 
     /** Ajoute des tracés libres comme annotations PDF Ink avec une apparence explicite. */
