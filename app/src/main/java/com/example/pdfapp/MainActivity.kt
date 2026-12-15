@@ -341,7 +341,7 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
                 }
             },
             onSaveDrawing = { strokes ->
-                viewModel.prepareInkDrawingCopy(strokes) { preparedFile, annotationCount, error ->
+                viewModel.prepareInkDrawingReplacementCopy(strokes) { preparedFile, annotationCount, error ->
                     if (preparedFile == null) {
                         Toast.makeText(context, error, Toast.LENGTH_LONG).show()
                     } else {
@@ -1009,6 +1009,47 @@ fun PdfViewerScreen(
     onHighlightSelected: (String, Map<Int, List<RectF>>) -> Unit,
     onSaveDrawing: (List<NormalizedInkStroke>) -> Unit
 ) {
+    val context = LocalContext.current
+    var displayPdfFile by remember(state.currentUri) { mutableStateOf<File?>(null) }
+    var loadedNasStrokes by remember(state.currentUri) { mutableStateOf<List<NormalizedInkStroke>>(emptyList()) }
+    var isDisplayReady by remember(state.currentUri) { mutableStateOf(false) }
+
+    // Les dessins NAS sont extraits du PDF source puis affichés par DrawingPDFView.
+    // La copie d'affichage retire uniquement ces annotations NAS ; le PDF original reste intact.
+    LaunchedEffect(state.currentUri) {
+        displayPdfFile?.delete()
+        displayPdfFile = null
+        loadedNasStrokes = emptyList()
+        isDisplayReady = false
+        val source = state.currentUri ?: return@LaunchedEffect
+        val helper = PdfSearchHelper(context)
+        val sourceUri = Uri.parse(source)
+        val displayCopy = helper.createDisplayCopyWithoutNasInk(sourceUri)
+        if (displayCopy == null) {
+            // Ne pas autoriser le dessin si la copie sans Ink NAS n'a pas été créée :
+            // cela éviterait un doublon à l'écran et une sauvegarde incomplète.
+            Toast.makeText(context, "Impossible de préparer l'espace de dessin. Le PDF reste en lecture seule.", Toast.LENGTH_LONG).show()
+            return@LaunchedEffect
+        }
+        val expectedAnnotations = helper.countNasOwnedInkAnnotations(sourceUri)
+        val savedStrokes = helper.loadPermanentInkStrokes(sourceUri)
+        val loadedAnnotationIds = savedStrokes.mapNotNull { it.sourceAnnotationId }.toSet().size
+        if (expectedAnnotations == null || loadedAnnotationIds != expectedAnnotations) {
+            displayCopy.delete()
+            Toast.makeText(context, "Certains dessins existants n'ont pas pu être rechargés. Le dessin est désactivé pour protéger le PDF.", Toast.LENGTH_LONG).show()
+            return@LaunchedEffect
+        }
+        loadedNasStrokes = savedStrokes
+        displayPdfFile = displayCopy
+        isDisplayReady = true
+    }
+
+    DisposableEffect(displayPdfFile) {
+        onDispose { displayPdfFile?.delete() }
+    }
+
+    val readerUri = displayPdfFile?.let { Uri.fromFile(it).toString() } ?: state.currentUri.orEmpty()
+
     var isNightMode by rememberSaveable { mutableStateOf(false) }
     var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
     var showSearchDialog by rememberSaveable { mutableStateOf(false) }
@@ -1162,10 +1203,11 @@ fun PdfViewerScreen(
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding()) {
             PdfAndroidView(
-                uri = state.currentUri!!,
+                uri = readerUri,
+                permanentStrokes = loadedNasStrokes,
                 currentPage = state.currentPage,
                 isNightMode = isNightMode,
-                isDrawingMode = isDrawingMode,
+                isDrawingMode = isDrawingMode && isDisplayReady,
                 drawingColor = selectedDrawingColor,
                 isPipetteMode = isPipetteMode,
                 onColorPicked = { color ->
@@ -1233,7 +1275,7 @@ fun PdfViewerScreen(
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(
                         onClick = {
-                            val strokes = (pdfView as? DrawingPDFView)?.snapshotStrokes().orEmpty()
+                            val strokes = (pdfView as? DrawingPDFView)?.snapshotAllStrokes().orEmpty()
                             showExitDrawingDialog = false
                             isDrawingMode = false
                             isEditingMode = false
@@ -1535,7 +1577,7 @@ fun PdfViewerScreen(
                         Button(
                             onClick = {
                                 if (isDrawingMode) {
-                                    val strokes = (pdfView as? DrawingPDFView)?.snapshotStrokes().orEmpty()
+                                    val strokes = (pdfView as? DrawingPDFView)?.snapshotAllStrokes().orEmpty()
                                     if (strokes.isNotEmpty()) onSaveDrawing(strokes)
                                     else Toast.makeText(context, "Aucun dessin à enregistrer.", Toast.LENGTH_SHORT).show()
                                     isDrawingMode = false
@@ -1738,6 +1780,7 @@ fun PdfViewerScreen(
 @Composable
 fun PdfAndroidView(
     uri: String,
+    permanentStrokes: List<NormalizedInkStroke>,
     currentPage: Int,
     isNightMode: Boolean,
     isDrawingMode: Boolean,
@@ -1751,6 +1794,7 @@ fun PdfAndroidView(
     onTextSelected: (String, Map<Int, List<RectF>>) -> Unit
 ) {
     val latestSearchResults by rememberUpdatedState(searchResults)
+    val latestPermanentStrokes by rememberUpdatedState(permanentStrokes)
     val latestOnTextSelected by rememberUpdatedState(onTextSelected)
     val latestOnColorPicked by rememberUpdatedState(onColorPicked)
     val context = LocalContext.current
@@ -1845,6 +1889,7 @@ fun PdfAndroidView(
                     }
                     .load()
                 setRotatedPageIndices(rotatedPageIndices)
+                setPermanentStrokes(latestPermanentStrokes)
                 setDrawingColor(drawingColor)
                 setDrawingEnabled(isDrawingMode)
                 setPipetteEnabled(isPipetteMode) { color -> latestOnColorPicked(color) }
@@ -1856,6 +1901,7 @@ fun PdfAndroidView(
             view.setNightMode(isNightMode)
             (view as? DrawingPDFView)?.apply {
                 setRotatedPageIndices(rotatedPageIndices)
+                setPermanentStrokes(latestPermanentStrokes)
                 setDrawingColor(drawingColor)
                 setDrawingEnabled(isDrawingMode)
                 setPipetteEnabled(isPipetteMode) { color -> latestOnColorPicked(color) }
