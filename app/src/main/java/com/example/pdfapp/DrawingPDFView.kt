@@ -307,12 +307,26 @@ class DrawingPDFView(
         invalidate()
     }
 
-    /** Return a stable copy of all new strokes for the later PDF-save operation. */
+    /** Return only newly drawn strokes; used to detect unsaved work on exit. */
     fun snapshotStrokes(): List<NormalizedInkStroke> = synchronized(strokeLock) {
         strokes.map { stroke ->
             NormalizedInkStroke(stroke.pageIndex, stroke.points.toList(), stroke.color, stroke.widthFraction,
                 stroke.toolType, stroke.airbrushSizeFraction, stroke.airbrushIntensity)
         }
+    }
+
+    /** Return the complete editable NAS drawing set: loaded strokes plus new strokes. */
+    fun snapshotAllStrokes(): List<NormalizedInkStroke> = synchronized(strokeLock) {
+        val saved = permanentStrokes.map { stroke ->
+            stroke.copy(points = stroke.points.toList())
+        }
+        val added = strokes.map { stroke ->
+            NormalizedInkStroke(
+                stroke.pageIndex, stroke.points.toList(), stroke.color, stroke.widthFraction,
+                stroke.toolType, stroke.airbrushSizeFraction, stroke.airbrushIntensity
+            )
+        }
+        saved + added
     }
 
     /** Called from PDFView's onDrawAll callback, where the canvas is page-local. */
