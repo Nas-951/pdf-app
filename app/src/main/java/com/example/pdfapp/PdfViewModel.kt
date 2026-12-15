@@ -699,6 +699,104 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Prépare une copie où les anciens dessins NAS sont remplacés par la liste fournie.
+     * Contrairement à prepareInkDrawingCopy(), une liste vide est autorisée : elle efface
+     * tous les dessins NAS, mais conserve les annotations Ink des autres applications.
+     * Le PDF original n'est jamais modifié pendant cette préparation.
+     */
+    fun prepareInkDrawingReplacementCopy(
+        strokes: List<NormalizedInkStroke>,
+        onResult: (File?, Int, String) -> Unit
+    ) {
+        val sourceUriString = _uiState.value.currentUri
+        if (sourceUriString.isNullOrBlank()) {
+            onResult(null, 0, "Aucun PDF n'est actuellement ouvert.")
+            return
+        }
+
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                var temporaryFile: File? = null
+                try {
+                    val sourceStream = openPdfInputStream(Uri.parse(sourceUriString))
+                        ?: throw IllegalStateException("Impossible de lire le PDF original.")
+                    var addedCount = 0
+                    var expectedTotalAnnotations = 0
+                    var expectedForeignInkCount = 0
+                    var expectedForeignAnnotationInventory: List<Map<String, Int>> = emptyList()
+                    var expectedFormInventory: List<String> = emptyList()
+                    var expectedFormAppearanceInventory: List<String> = emptyList()
+                    var expectedEmbeddedFileInventory: List<String> = emptyList()
+                    var expectedMetadataInventory: List<String> = emptyList()
+
+                    sourceStream.use { input ->
+                        PDDocument.load(input).use { document ->
+                            check(document.getSignatureFields().isEmpty()) {
+                                "Ce PDF contient une signature numérique. Pour éviter de l'invalider, NAS PDF PRO ne le modifie pas."
+                            }
+                            val initialAnnotationCount = PdfInkAnnotationWriter.countAllAnnotations(document)
+                            val removedNasCount = searchHelper.removeNasOwnedInkAnnotations(document)
+                            expectedForeignInkCount = searchHelper.countForeignInkAnnotations(document)
+                            expectedForeignAnnotationInventory = PdfInkAnnotationWriter.foreignAnnotationInventory(document)
+                            addedCount = searchHelper.addPermanentInkStrokes(document, strokes)
+                            expectedTotalAnnotations = initialAnnotationCount - removedNasCount + addedCount
+                            expectedFormInventory = PdfInkAnnotationWriter.formFieldInventory(document)
+                            expectedFormAppearanceInventory = PdfInkAnnotationWriter.formAppearanceInventory(document)
+                            expectedEmbeddedFileInventory = PdfInkAnnotationWriter.embeddedFileInventory(document)
+                            expectedMetadataInventory = PdfInkAnnotationWriter.documentMetadataInventory(document)
+
+                            temporaryFile = File(
+                                getApplication<Application>().filesDir,
+                                "nas_pdf_ink_replace_${System.currentTimeMillis()}.pdf"
+                            )
+                            document.save(temporaryFile!!)
+                        }
+                    }
+
+                    val prepared = temporaryFile
+                        ?: throw IllegalStateException("Le PDF préparé n'a pas été créé.")
+                    check(prepared.exists() && prepared.length() > 5L) {
+                        "Le PDF préparé est vide ou incomplet."
+                    }
+                    PDDocument.load(prepared).use { saved ->
+                        check(saved.numberOfPages > 0) { "Le PDF préparé ne contient aucune page." }
+                        check(searchHelper.countNasOwnedInkAnnotations(saved) == addedCount) {
+                            "Les nouveaux dessins NAS ne sont pas tous présents après sauvegarde."
+                        }
+                        check(searchHelper.countForeignInkAnnotations(saved) == expectedForeignInkCount) {
+                            "Une annotation Ink provenant d'une autre application a été modifiée."
+                        }
+                        PdfInkAnnotationWriter.checkAnnotationInventoryMatches(
+                            expectedForeignAnnotationInventory,
+                            PdfInkAnnotationWriter.foreignAnnotationInventory(saved)
+                        )
+                        check(PdfInkAnnotationWriter.countAllAnnotations(saved) == expectedTotalAnnotations) {
+                            "Le nombre total d'annotations après remplacement est incohérent."
+                        }
+                        PdfInkAnnotationWriter.checkFormFieldInventoryMatches(
+                            expectedFormInventory, PdfInkAnnotationWriter.formFieldInventory(saved)
+                        )
+                        PdfInkAnnotationWriter.checkFormAppearanceInventoryMatches(
+                            expectedFormAppearanceInventory, PdfInkAnnotationWriter.formAppearanceInventory(saved)
+                        )
+                        PdfInkAnnotationWriter.checkEmbeddedFileInventoryMatches(
+                            expectedEmbeddedFileInventory, PdfInkAnnotationWriter.embeddedFileInventory(saved)
+                        )
+                        PdfInkAnnotationWriter.checkDocumentMetadataInventoryMatches(
+                            expectedMetadataInventory, PdfInkAnnotationWriter.documentMetadataInventory(saved)
+                        )
+                    }
+                    Triple(prepared, addedCount, "")
+                } catch (error: Exception) {
+                    temporaryFile?.delete()
+                    Triple(null, 0, error.message ?: "Erreur pendant le remplacement des dessins.")
+                }
+            }
+            onResult(result.first, result.second, result.third)
+        }
+    }
+
     /** Copie le PDF dessiné validé vers la destination choisie, puis vérifie les annotations. */
     fun copyPreparedInkDrawing(
         preparedFile: File,
