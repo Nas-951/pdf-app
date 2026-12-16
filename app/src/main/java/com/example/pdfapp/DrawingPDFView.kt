@@ -48,6 +48,12 @@ class DrawingPDFView(
     private var pipetteGestureActive = false
     private var onPipetteColorPicked: ((Int) -> Unit)? = null
     private var rotatedPageIndices: Set<Int>? = null
+    private var eraserMode: String = "NONE"
+    private var partialEraserSizeDp: Float = 18f
+    private var wholeEraserSizeDp: Float = 18f
+    private var activeEraserPage: Int? = null
+    private val activeEraserPath = mutableListOf<Pair<Float, Float>>()
+    private var hasEraserChanges = false
 
     /** null means orientation metadata could not be checked; drawing is refused safely. */
     fun setRotatedPageIndices(indices: Set<Int>?) {
@@ -60,6 +66,33 @@ class DrawingPDFView(
         strokeWidth = 3.5f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+    }
+
+    /** Select a drawing-only eraser: NONE, PARTIAL or WHOLE. */
+    fun setDrawingEraserMode(mode: String) {
+        eraserMode = when (mode.uppercase()) {
+            "PARTIAL" -> "PARTIAL"
+            "WHOLE" -> "WHOLE"
+            else -> "NONE"
+        }
+        synchronized(strokeLock) {
+            activeEraserPage = null
+            activeEraserPath.clear()
+        }
+        invalidate()
+    }
+
+    fun setPartialEraserSizeDp(sizeDp: Float) {
+        if (sizeDp.isFinite()) partialEraserSizeDp = sizeDp.coerceIn(4f, 80f)
+    }
+
+    fun setWholeEraserSizeDp(sizeDp: Float) {
+        if (sizeDp.isFinite()) wholeEraserSizeDp = sizeDp.coerceIn(4f, 80f)
+    }
+
+    /** True when new strokes or eraser edits have not yet been saved. */
+    fun hasUnsavedDrawingChanges(): Boolean = synchronized(strokeLock) {
+        strokes.isNotEmpty() || hasEraserChanges
     }
 
     /** Set the thickness in dp for strokes started after this call. */
@@ -140,6 +173,10 @@ class DrawingPDFView(
             }
             ignoreMultiTouchGesture = false
             forwardingMultiTouchGesture = false
+            synchronized(strokeLock) {
+                activeEraserPage = null
+                activeEraserPath.clear()
+            }
             setSwipeEnabled(true)
             enableTextSelection(true)
         }
@@ -182,6 +219,10 @@ class DrawingPDFView(
                 ignoreMultiTouchGesture = false
             }
             return handled
+        }
+
+        if (eraserMode != "NONE") {
+            return dispatchEraserTouch(event)
         }
 
         when (event.actionMasked) {
@@ -295,6 +336,111 @@ class DrawingPDFView(
             }
         }
         // A single-pointer stroke remains exclusively owned by this view.
+        return true
+    }
+
+    private fun dispatchEraserTouch(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                firstPointerDownX = event.x
+                firstPointerDownY = event.y
+                firstPointerDownTime = event.downTime
+                val point = coordinateMapper.mapViewPoint(event.x, event.y)
+                val knownRotatedPages = rotatedPageIndices
+                synchronized(strokeLock) {
+                    activeEraserPath.clear()
+                    activeEraserPage = if (point != null && knownRotatedPages != null &&
+                        point.pageIndex !in knownRotatedPages) {
+                        activeEraserPath.add(point.x to point.y)
+                        point.pageIndex
+                    } else null
+                }
+                if (point != null && knownRotatedPages == null) {
+                    Toast.makeText(context, "Orientation du PDF non vérifiée : gomme indisponible sur cette page.", Toast.LENGTH_SHORT).show()
+                } else if (point != null && point.pageIndex in knownRotatedPages.orEmpty()) {
+                    Toast.makeText(context, "Cette page est tournée. La gomme y est temporairement désactivée.", Toast.LENGTH_SHORT).show()
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                synchronized(strokeLock) {
+                    activeEraserPage = null
+                    activeEraserPath.clear()
+                }
+                ignoreMultiTouchGesture = true
+                forwardingMultiTouchGesture = true
+                val replay = MotionEvent.obtain(
+                    firstPointerDownTime, firstPointerDownTime, MotionEvent.ACTION_DOWN,
+                    firstPointerDownX, firstPointerDownY, event.metaState
+                )
+                try { super.dispatchTouchEvent(replay) } finally { replay.recycle() }
+                invalidate()
+                return super.dispatchTouchEvent(event)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount > 1) return true
+                val point = coordinateMapper.mapViewPoint(event.x, event.y)
+                synchronized(strokeLock) {
+                    if (point != null && point.pageIndex == activeEraserPage) {
+                        val next = point.x to point.y
+                        if (activeEraserPath.lastOrNull() != next) activeEraserPath.add(next)
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val point = coordinateMapper.mapViewPoint(event.x, event.y)
+                synchronized(strokeLock) {
+                    if (point != null && point.pageIndex == activeEraserPage) {
+                        val next = point.x to point.y
+                        if (activeEraserPath.lastOrNull() != next) activeEraserPath.add(next)
+                    }
+                    val page = activeEraserPage
+                    val path = activeEraserPath.toList()
+                    activeEraserPage = null
+                    activeEraserPath.clear()
+                    if (page != null && path.isNotEmpty()) {
+                        val pageWidth = coordinateMapper.renderedPageWidth(page)
+                        val pageHeight = coordinateMapper.renderedPageHeight(page)
+                        if (pageWidth != null && pageHeight != null && pageWidth > 0f && pageHeight > 0f) {
+                            val density = resources.displayMetrics.density
+                            val sizeDp = if (eraserMode == "PARTIAL") partialEraserSizeDp else wholeEraserSizeDp
+                            val radiusPx = sizeDp * density / 2f
+                            val all = permanentStrokes + strokes.map { stroke ->
+                                NormalizedInkStroke(
+                                    stroke.pageIndex, stroke.points.toList(), stroke.color, stroke.widthFraction,
+                                    stroke.toolType, stroke.airbrushSizeFraction, stroke.airbrushIntensity
+                                )
+                            }
+                            val result = if (eraserMode == "PARTIAL") {
+                                InkEraserGeometry.erasePartialStrokes(all, page, path, pageWidth, pageHeight, radiusPx)
+                            } else {
+                                InkEraserGeometry.eraseWholeStrokes(all, page, path, pageWidth, pageHeight, radiusPx)
+                            }
+                            if (result.removedStrokeCount > 0) {
+                                permanentStrokes = result.strokes.map { it.copy(points = it.points.toList()) }
+                                strokes.clear()
+                                activeStroke = null
+                                hasEraserChanges = true
+                            }
+                        } else {
+                            Toast.makeText(context, "Dimensions de page indisponibles : aucune modification effectuée.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                invalidate()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                synchronized(strokeLock) {
+                    activeEraserPage = null
+                    activeEraserPath.clear()
+                }
+                invalidate()
+                return true
+            }
+        }
         return true
     }
 
