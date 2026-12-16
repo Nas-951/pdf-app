@@ -1240,7 +1240,7 @@ fun PdfViewerScreen(
         AlertDialog(
             onDismissRequest = { showExitDrawingDialog = false },
             title = { Text("Modifications en cours") },
-            text = { Text("Veux-tu enregistrer les changements du dessin ou de la gomme avant de quitter cet outil ?") },
+            text = { Text("Veux-tu enregistrer les changements de ta session d’édition avant de la quitter ?") },
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(
@@ -1268,6 +1268,9 @@ fun PdfViewerScreen(
                                     showAnnotationMenu = true
                                 }
                                 else -> {
+                                    // Sortie réelle de l'espace d'édition : retour au lecteur.
+                                    isEditingMode = false
+                                    showEditorTools = false
                                     showAnnotationMenu = false
                                 }
                             }
@@ -1293,6 +1296,9 @@ fun PdfViewerScreen(
                                     showAnnotationMenu = true
                                 }
                                 else -> {
+                                    // Sortie réelle de l'espace d'édition : retour au lecteur.
+                                    isEditingMode = false
+                                    showEditorTools = false
                                     showAnnotationMenu = false
                                 }
                             }
@@ -1394,6 +1400,8 @@ fun PdfViewerScreen(
                     drawingView?.setDrawingEraserMode("NONE")
                     drawingView?.setDrawingEnabled(false)
                     isDrawingMode = false
+                    isEditingMode = false
+                    showEditorTools = false
                     showAnnotationMenu = false
                 }
             },
@@ -1423,6 +1431,8 @@ fun PdfViewerScreen(
                                 drawingView?.setDrawingEraserMode("NONE")
                                 drawingView?.setDrawingEnabled(false)
                                 isDrawingMode = false
+                                isEditingMode = false
+                                showEditorTools = false
                                 showAnnotationMenu = false
                             }
                         }) { Text("Fermer") }
@@ -1475,16 +1485,12 @@ fun PdfViewerScreen(
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = {
+                                // Retour change uniquement de catégorie. La session reste en mémoire.
                                 val drawingView = pdfView as? DrawingPDFView
-                                if (drawingView?.hasUnsavedDrawingChanges() == true) {
-                                    exitDialogDestination = "EDITOR_BACK"
-                                    showExitDrawingDialog = true
-                                } else {
-                                    drawingView?.setDrawingEraserMode("NONE")
-                                    drawingView?.setDrawingEnabled(false)
-                                    isDrawingMode = false
-                                    showEditorTools = false
-                                }
+                                drawingView?.setDrawingEraserMode("NONE")
+                                drawingView?.setDrawingEnabled(false)
+                                isDrawingMode = false
+                                showEditorTools = false
                             }) {
                                 Icon(Icons.Default.ArrowBack, contentDescription = null)
                                 Spacer(Modifier.width(4.dp))
@@ -1672,22 +1678,25 @@ fun PdfViewerScreen(
                         HorizontalDivider()
                         Button(
                             onClick = {
+                                val drawingView = pdfView as? DrawingPDFView
                                 if (isDrawingMode) {
-                                    val drawingView = pdfView as? DrawingPDFView
-                                    val strokes = drawingView?.snapshotAllStrokes().orEmpty()
-                                    if (drawingView?.hasUnsavedDrawingChanges() == true && strokes.isNotEmpty()) onSaveDrawing(strokes)
-                                    else Toast.makeText(context, "Aucun dessin à enregistrer.", Toast.LENGTH_SHORT).show()
-                                    isDrawingMode = false
+                                    // Mettre en pause ne sauvegarde et ne supprime aucun trait.
                                     drawingView?.setDrawingEraserMode("NONE")
                                     drawingView?.setDrawingEnabled(false)
+                                    isDrawingMode = false
                                 } else {
+                                    drawingView?.apply {
+                                        setDrawingColor(selectedDrawingColor)
+                                        setDrawingToolType(selectedDrawingTool)
+                                        setDrawingStrokeWidthDp(drawingStrokeWidthDp)
+                                        setDrawingEnabled(true)
+                                    }
                                     isDrawingMode = true
                                 }
-                                showAnnotationMenu = false
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (isDrawingMode) "Terminer le dessin" else "✏️  Activer le dessin")
+                            Text(if (isDrawingMode) "Mettre le dessin en pause" else "✏️  Activer le dessin")
                         }
                     }
                     if (!showEditorTools) {
