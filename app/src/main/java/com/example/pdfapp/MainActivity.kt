@@ -1365,6 +1365,8 @@ fun PdfViewerScreen(
                     }
 
                     var showEditorTools by rememberSaveable { mutableStateOf(false) }
+                    var eraserMode by rememberSaveable { mutableStateOf("PARTIAL") }
+                    var eraserSizeDp by rememberSaveable { mutableStateOf(18f) }
 
                     if (!showEditorTools) {
                         Text("Choisir une catégorie", fontWeight = FontWeight.SemiBold)
@@ -1379,7 +1381,7 @@ fun PdfViewerScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     categoryRow.forEach { category ->
-                                        val enabled = category == "Dessin"
+                                        val enabled = category == "Dessin" || category == "Gomme"
                                         androidx.compose.material3.FilterChip(
                                             modifier = Modifier.weight(1f),
                                             selected = false,
@@ -1387,6 +1389,17 @@ fun PdfViewerScreen(
                                                 if (enabled) {
                                                     selectedEditorCategory = category
                                                     showEditorTools = true
+                                                    if (category == "Gomme") {
+                                                        isDrawingMode = true
+                                                        (pdfView as? DrawingPDFView)?.apply {
+                                                            setDrawingEnabled(true)
+                                                            setDrawingEraserMode(eraserMode)
+                                                            if (eraserMode == "PARTIAL") setPartialEraserSizeDp(eraserSizeDp)
+                                                            else setWholeEraserSizeDp(eraserSizeDp)
+                                                        }
+                                                    } else {
+                                                        (pdfView as? DrawingPDFView)?.setDrawingEraserMode("NONE")
+                                                    }
                                                 }
                                             },
                                             enabled = enabled,
@@ -1398,7 +1411,10 @@ fun PdfViewerScreen(
                         }
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { showEditorTools = false }) {
+                            TextButton(onClick = {
+                                (pdfView as? DrawingPDFView)?.setDrawingEraserMode("NONE")
+                                showEditorTools = false
+                            }) {
                                 Icon(Icons.Default.ArrowBack, contentDescription = null)
                                 Spacer(Modifier.width(4.dp))
                                 Text("Retour")
@@ -1409,6 +1425,57 @@ fun PdfViewerScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+
+                    if (showEditorTools && selectedEditorCategory == "Gomme") {
+                        Text("Mode de gomme", fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.FilterChip(
+                                selected = eraserMode == "PARTIAL",
+                                onClick = {
+                                    eraserMode = "PARTIAL"
+                                    (pdfView as? DrawingPDFView)?.apply {
+                                        setDrawingEnabled(true)
+                                        setDrawingEraserMode("PARTIAL")
+                                        setPartialEraserSizeDp(eraserSizeDp)
+                                    }
+                                },
+                                label = { Text("Partielle") }
+                            )
+                            androidx.compose.material3.FilterChip(
+                                selected = eraserMode == "WHOLE",
+                                onClick = {
+                                    eraserMode = "WHOLE"
+                                    (pdfView as? DrawingPDFView)?.apply {
+                                        setDrawingEnabled(true)
+                                        setDrawingEraserMode("WHOLE")
+                                        setWholeEraserSizeDp(eraserSizeDp)
+                                    }
+                                },
+                                label = { Text("Trait entier") }
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Taille de la gomme", fontWeight = FontWeight.SemiBold)
+                            Text("${eraserSizeDp.toInt()} dp", color = MaterialTheme.colorScheme.primary)
+                        }
+                        androidx.compose.material3.Slider(
+                            value = eraserSizeDp,
+                            onValueChange = { value ->
+                                eraserSizeDp = value.coerceIn(4f, 80f)
+                                (pdfView as? DrawingPDFView)?.apply {
+                                    if (eraserMode == "PARTIAL") setPartialEraserSizeDp(eraserSizeDp)
+                                    else setWholeEraserSizeDp(eraserSizeDp)
+                                }
+                            },
+                            valueRange = 4f..80f
+                        )
+                        Text(
+                            "Attention : cette première activation efface les traits de dessin présents dans la session, pas encore les anciens dessins déjà enregistrés dans le PDF.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider()
                     }
 
                     if (showEditorTools && selectedEditorCategory == "Dessin") {
