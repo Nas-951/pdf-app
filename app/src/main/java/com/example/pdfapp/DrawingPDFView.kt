@@ -406,7 +406,18 @@ class DrawingPDFView(
                         if (pageWidth != null && pageHeight != null && pageWidth > 0f && pageHeight > 0f) {
                             val density = resources.displayMetrics.density
                             val sizeDp = if (eraserMode == "PARTIAL") partialEraserSizeDp else wholeEraserSizeDp
-                            val radiusPx = sizeDp * density / 2f
+                            // The geometry works in rendered-page coordinates, not raw
+                            // screen pixels. Convert the screen radius through the current
+                            // inverse page matrix so zoom does not change the eraser offset.
+                            val screenRadiusPx = sizeDp * density / 2f
+                            val radiusPx = coordinateMapper.mapViewRadiusToPagePixels(
+                                page, event.x, event.y, screenRadiusPx
+                            )
+                            if (radiusPx == null) {
+                                Toast.makeText(context, "Position de gomme indisponible : réessaie après actualisation de la page.", Toast.LENGTH_SHORT).show()
+                                invalidate()
+                                return true
+                            }
                             val all = permanentStrokes + strokes.map { stroke ->
                                 NormalizedInkStroke(
                                     stroke.pageIndex, stroke.points.toList(), stroke.color, stroke.widthFraction,
