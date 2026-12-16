@@ -110,6 +110,43 @@ class PdfPageCoordinateMapper {
         return bestPoint
     }
 
+    /**
+     * Converts a radius measured in PDFView screen pixels (dp * density) into
+     * the page-coordinate pixel units used by the eraser geometry. The inverse
+     * Canvas matrix includes the current zoom, so the eraser keeps the same
+     * physical size on screen at every zoom level.
+     */
+    fun mapViewRadiusToPagePixels(
+        pageIndex: Int,
+        viewX: Float,
+        viewY: Float,
+        screenRadiusPx: Float
+    ): Float? {
+        val transform = transforms[pageIndex] ?: return null
+        if (!viewX.isFinite() || !viewY.isFinite() ||
+            !screenRadiusPx.isFinite() || screenRadiusPx <= 0f) return null
+
+        fun mapped(x: Float, y: Float): Pair<Float, Float> {
+            val point = floatArrayOf(x, y)
+            transform.screenToPage.mapPoints(point)
+            return point[0] to point[1]
+        }
+
+        val center = mapped(viewX, viewY)
+        val horizontal = mapped(viewX + screenRadiusPx, viewY)
+        val vertical = mapped(viewX, viewY + screenRadiusPx)
+        val dx = kotlin.math.hypot(
+            (horizontal.first - center.first),
+            (horizontal.second - center.second)
+        )
+        val dy = kotlin.math.hypot(
+            (vertical.first - center.first),
+            (vertical.second - center.second)
+        )
+        val radius = maxOf(dx, dy)
+        return radius.takeIf { it.isFinite() && it > 0f }
+    }
+
     /** Rendered dimensions in pixels for a page whose transform is currently known. */
     fun renderedPageWidth(pageIndex: Int): Float? = transforms[pageIndex]?.pageWidth
     fun renderedPageHeight(pageIndex: Int): Float? = transforms[pageIndex]?.pageHeight
