@@ -1118,18 +1118,10 @@ fun PdfViewerScreen(
                     }
                     TextButton(
                         onClick = {
-                            if (isDrawingMode) {
-                                // Ne jamais masquer la barre tant qu'un dessin est en cours.
-                                showAnnotationMenu = true
-                            } else if (isEditingMode) {
-                                val drawingView = pdfView as? DrawingPDFView
-                                if (drawingView?.hasUnsavedDrawingChanges() == true) {
-                                    exitDialogDestination = "EDITOR_CLOSE"
-                                    showExitDrawingDialog = true
-                                } else {
-                                    isEditingMode = false
-                                    showAnnotationMenu = false
-                                }
+                            if (isEditingMode) {
+                                // Ce bouton affiche/masque uniquement les réglages.
+                                // Il ne quitte jamais la session et ne sauvegarde rien.
+                                showAnnotationMenu = !showAnnotationMenu
                             } else {
                                 isEditingMode = true
                                 selectedEditorCategory = "Dessin"
@@ -1142,7 +1134,7 @@ fun PdfViewerScreen(
                     ) {
                         Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(3.dp))
-                        Text(if (isDrawingMode) "Dessin" else if (isEditingMode) "Lecture" else "Édition", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        Text(if (isEditingMode) "Outils" else "Édition", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                     }
                     Box(
                         modifier = Modifier.weight(1f).fillMaxSize(),
@@ -1548,7 +1540,7 @@ fun PdfViewerScreen(
                             valueRange = 4f..80f
                         )
                         Text(
-                            "Attention : cette première activation efface les traits de dessin présents dans la session, pas encore les anciens dessins déjà enregistrés dans le PDF.",
+                            "Pour utiliser la gomme, masque ce panneau avec le bouton Outils en haut. La gomme reste active. Rouvre Outils pour modifier son mode ou sa taille. Cette version efface les traits de la session, pas encore les anciens dessins déjà enregistrés dans le PDF.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1686,6 +1678,7 @@ fun PdfViewerScreen(
                                     isDrawingMode = false
                                 } else {
                                     drawingView?.apply {
+                                        setDrawingEraserMode("NONE")
                                         setDrawingColor(selectedDrawingColor)
                                         setDrawingToolType(selectedDrawingTool)
                                         setDrawingStrokeWidthDp(drawingStrokeWidthDp)
@@ -1693,6 +1686,9 @@ fun PdfViewerScreen(
                                     }
                                     isDrawingMode = true
                                 }
+                                // La fenêtre modale intercepte les gestes : la masquer
+                                // après activation/pause pour rendre la page tactile.
+                                showAnnotationMenu = false
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
