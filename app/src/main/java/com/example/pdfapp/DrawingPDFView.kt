@@ -464,6 +464,19 @@ class DrawingPDFView(
         invalidate()
     }
 
+    /** Discard only in-memory, unsaved edits. The source PDF is never modified. */
+    fun discardUnsavedChanges() {
+        synchronized(strokeLock) {
+            strokes.clear()
+            permanentStrokes = emptyList()
+            activeStroke = null
+            activeEraserPage = null
+            activeEraserPath.clear()
+            hasEraserChanges = false
+        }
+        invalidate()
+    }
+
     /** Return only newly drawn strokes; used to detect unsaved work on exit. */
     fun snapshotStrokes(): List<NormalizedInkStroke> = synchronized(strokeLock) {
         strokes.map { stroke ->
