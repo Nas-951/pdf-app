@@ -110,8 +110,9 @@ class PdfPageCoordinateMapper {
         return bestPoint
     }
 
-    /** Rendered width in pixels for a page whose transform is currently known. */
+    /** Rendered dimensions in pixels for a page whose transform is currently known. */
     fun renderedPageWidth(pageIndex: Int): Float? = transforms[pageIndex]?.pageWidth
+    fun renderedPageHeight(pageIndex: Int): Float? = transforms[pageIndex]?.pageHeight
 
     fun clear() {
         transforms.clear()
