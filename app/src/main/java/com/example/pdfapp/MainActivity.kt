@@ -1381,22 +1381,21 @@ fun PdfViewerScreen(
         }
     }
 
+    // Fermer le panneau d'édition ne termine jamais la session et ne demande jamais
+    // d'enregistrement. Les traits restent dans DrawingPDFView jusqu'au choix Accueil.
+    fun closeEditorPanelForReading() {
+        val drawingView = pdfView as? DrawingPDFView
+        drawingView?.setDrawingEraserMode("NONE")
+        drawingView?.setDrawingEnabled(false)
+        isDrawingMode = false
+        showEditorTools = false
+        showAnnotationMenu = false
+        // isEditingMode reste vrai : le bouton Outils permet de rouvrir cette session.
+    }
+
     if (showAnnotationMenu) {
         Dialog(
-            onDismissRequest = {
-                val drawingView = pdfView as? DrawingPDFView
-                if (drawingView?.hasUnsavedDrawingChanges() == true) {
-                    exitDialogDestination = "EDITOR_CLOSE"
-                    showExitDrawingDialog = true
-                } else {
-                    drawingView?.setDrawingEraserMode("NONE")
-                    drawingView?.setDrawingEnabled(false)
-                    isDrawingMode = false
-                    isEditingMode = false
-                    showEditorTools = false
-                    showAnnotationMenu = false
-                }
-            },
+            onDismissRequest = { closeEditorPanelForReading() },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
             Surface(
@@ -1414,20 +1413,7 @@ fun PdfViewerScreen(
                             Text("Espace d’édition", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text("Choisis une catégorie pour afficher ses outils.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        TextButton(onClick = {
-                            val drawingView = pdfView as? DrawingPDFView
-                            if (drawingView?.hasUnsavedDrawingChanges() == true) {
-                                exitDialogDestination = "EDITOR_CLOSE"
-                                showExitDrawingDialog = true
-                            } else {
-                                drawingView?.setDrawingEraserMode("NONE")
-                                drawingView?.setDrawingEnabled(false)
-                                isDrawingMode = false
-                                isEditingMode = false
-                                showEditorTools = false
-                                showAnnotationMenu = false
-                            }
-                        }) { Text("Fermer") }
+                        TextButton(onClick = { closeEditorPanelForReading() }) { Text("Fermer") }
                     }
 
                     var eraserMode by rememberSaveable { mutableStateOf("PARTIAL") }
