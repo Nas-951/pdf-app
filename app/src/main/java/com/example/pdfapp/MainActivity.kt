@@ -1026,6 +1026,9 @@ fun PdfViewerScreen(
     var selectedDrawingColor by rememberSaveable { mutableIntStateOf(Color.RED) }
     var drawingStrokeWidthDp by rememberSaveable { mutableStateOf(2.5f) }
     var selectedDrawingTool by rememberSaveable { mutableStateOf("PENCIL") }
+    // Réglages de gomme conservés même lorsque le panneau d'édition est fermé.
+    var eraserMode by rememberSaveable { mutableStateOf("PARTIAL") }
+    var eraserSizeDp by rememberSaveable { mutableStateOf(18f) }
     var airbrushSizeDp by rememberSaveable { mutableStateOf(24f) }
     var airbrushIntensity by rememberSaveable { mutableStateOf(0.55f) }
     val drawingPalette = listOf(
@@ -1410,9 +1413,6 @@ fun PdfViewerScreen(
                         }
                         TextButton(onClick = { closeEditorPanelForReading() }) { Text("Fermer") }
                     }
-
-                    var eraserMode by rememberSaveable { mutableStateOf("PARTIAL") }
-                    var eraserSizeDp by rememberSaveable { mutableStateOf(18f) }
 
                     if (!showEditorTools) {
                         Text("Choisir une catégorie", fontWeight = FontWeight.SemiBold)
