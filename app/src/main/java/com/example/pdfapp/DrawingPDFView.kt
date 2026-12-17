@@ -53,6 +53,10 @@ class DrawingPDFView(
     private var wholeEraserSizeDp: Float = 18f
     private var activeEraserPage: Int? = null
     private val activeEraserPath = mutableListOf<Pair<Float, Float>>()
+    // Radius is captured at ACTION_DOWN in page-pixel coordinates and kept
+    // for the whole gesture, so a changing/stale view matrix cannot resize it.
+    private var activeEraserRadiusPx: Float? = null
+    private var activeEraserCursorPoint: Pair<Float, Float>? = null
     private var hasEraserChanges = false
 
     /** null means orientation metadata could not be checked; drawing is refused safely. */
@@ -78,6 +82,8 @@ class DrawingPDFView(
         synchronized(strokeLock) {
             activeEraserPage = null
             activeEraserPath.clear()
+            activeEraserRadiusPx = null
+            activeEraserCursorPoint = null
         }
         invalidate()
     }
@@ -339,6 +345,17 @@ class DrawingPDFView(
         return true
     }
 
+    private fun appendEraserSample(viewX: Float, viewY: Float, updateCursor: Boolean) {
+        val point = coordinateMapper.mapViewPoint(viewX, viewY) ?: return
+        synchronized(strokeLock) {
+            if (point.pageIndex == activeEraserPage) {
+                val next = point.x to point.y
+                if (activeEraserPath.lastOrNull() != next) activeEraserPath.add(next)
+                if (updateCursor) activeEraserCursorPoint = next
+            }
+        }
+    }
+
     private fun dispatchEraserTouch(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -347,18 +364,33 @@ class DrawingPDFView(
                 firstPointerDownTime = event.downTime
                 val point = coordinateMapper.mapViewPoint(event.x, event.y)
                 val knownRotatedPages = rotatedPageIndices
+                val selectedSizeDp = if (eraserMode == "PARTIAL") partialEraserSizeDp else wholeEraserSizeDp
+                val screenRadiusPx = selectedSizeDp * resources.displayMetrics.density / 2f
+                val capturedRadius = if (point != null) {
+                    coordinateMapper.mapViewRadiusToPagePixels(
+                        point.pageIndex, event.x, event.y, screenRadiusPx
+                    )
+                } else null
                 synchronized(strokeLock) {
                     activeEraserPath.clear()
                     activeEraserPage = if (point != null && knownRotatedPages != null &&
-                        point.pageIndex !in knownRotatedPages) {
+                        point.pageIndex !in knownRotatedPages && capturedRadius != null) {
                         activeEraserPath.add(point.x to point.y)
+                        activeEraserRadiusPx = capturedRadius
+                        activeEraserCursorPoint = point.x to point.y
                         point.pageIndex
-                    } else null
+                    } else {
+                        activeEraserRadiusPx = null
+                        activeEraserCursorPoint = null
+                        null
+                    }
                 }
                 if (point != null && knownRotatedPages == null) {
                     Toast.makeText(context, "Orientation du PDF non vérifiée : gomme indisponible sur cette page.", Toast.LENGTH_SHORT).show()
                 } else if (point != null && point.pageIndex in knownRotatedPages.orEmpty()) {
                     Toast.makeText(context, "Cette page est tournée. La gomme y est temporairement désactivée.", Toast.LENGTH_SHORT).show()
+                } else if (point != null && capturedRadius == null) {
+                    Toast.makeText(context, "Échelle de gomme indisponible : réessaie après actualisation de la page.", Toast.LENGTH_SHORT).show()
                 }
                 invalidate()
                 return true
@@ -367,6 +399,8 @@ class DrawingPDFView(
                 synchronized(strokeLock) {
                     activeEraserPage = null
                     activeEraserPath.clear()
+                    activeEraserRadiusPx = null
+                    activeEraserCursorPoint = null
                 }
                 ignoreMultiTouchGesture = true
                 forwardingMultiTouchGesture = true
@@ -380,44 +414,40 @@ class DrawingPDFView(
             }
             MotionEvent.ACTION_MOVE -> {
                 if (event.pointerCount > 1) return true
-                val point = coordinateMapper.mapViewPoint(event.x, event.y)
-                synchronized(strokeLock) {
-                    if (point != null && point.pageIndex == activeEraserPage) {
-                        val next = point.x to point.y
-                        if (activeEraserPath.lastOrNull() != next) activeEraserPath.add(next)
-                    }
+                // Keep Android's historical samples so fast curved eraser gestures
+                // do not become coarse straight chords between distant touch events.
+                for (historyIndex in 0 until event.historySize) {
+                    appendEraserSample(
+                        event.getHistoricalX(0, historyIndex),
+                        event.getHistoricalY(0, historyIndex),
+                        updateCursor = false
+                    )
                 }
+                appendEraserSample(event.x, event.y, updateCursor = true)
+                invalidate()
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                val point = coordinateMapper.mapViewPoint(event.x, event.y)
+                for (historyIndex in 0 until event.historySize) {
+                    appendEraserSample(
+                        event.getHistoricalX(0, historyIndex),
+                        event.getHistoricalY(0, historyIndex),
+                        updateCursor = false
+                    )
+                }
+                appendEraserSample(event.x, event.y, updateCursor = true)
                 synchronized(strokeLock) {
-                    if (point != null && point.pageIndex == activeEraserPage) {
-                        val next = point.x to point.y
-                        if (activeEraserPath.lastOrNull() != next) activeEraserPath.add(next)
-                    }
                     val page = activeEraserPage
                     val path = activeEraserPath.toList()
+                    val radiusPx = activeEraserRadiusPx
                     activeEraserPage = null
                     activeEraserPath.clear()
-                    if (page != null && path.isNotEmpty()) {
+                    activeEraserRadiusPx = null
+                    activeEraserCursorPoint = null
+                    if (page != null && path.isNotEmpty() && radiusPx != null) {
                         val pageWidth = coordinateMapper.renderedPageWidth(page)
                         val pageHeight = coordinateMapper.renderedPageHeight(page)
                         if (pageWidth != null && pageHeight != null && pageWidth > 0f && pageHeight > 0f) {
-                            val density = resources.displayMetrics.density
-                            val sizeDp = if (eraserMode == "PARTIAL") partialEraserSizeDp else wholeEraserSizeDp
-                            // The geometry works in rendered-page coordinates, not raw
-                            // screen pixels. Convert the screen radius through the current
-                            // inverse page matrix so zoom does not change the eraser offset.
-                            val screenRadiusPx = sizeDp * density / 2f
-                            val radiusPx = coordinateMapper.mapViewRadiusToPagePixels(
-                                page, event.x, event.y, screenRadiusPx
-                            )
-                            if (radiusPx == null) {
-                                Toast.makeText(context, "Position de gomme indisponible : réessaie après actualisation de la page.", Toast.LENGTH_SHORT).show()
-                                invalidate()
-                                return true
-                            }
                             val all = permanentStrokes + strokes.map { stroke ->
                                 NormalizedInkStroke(
                                     stroke.pageIndex, stroke.points.toList(), stroke.color, stroke.widthFraction,
@@ -447,6 +477,8 @@ class DrawingPDFView(
                 synchronized(strokeLock) {
                     activeEraserPage = null
                     activeEraserPath.clear()
+                    activeEraserRadiusPx = null
+                    activeEraserCursorPoint = null
                 }
                 invalidate()
                 return true
@@ -472,6 +504,8 @@ class DrawingPDFView(
             activeStroke = null
             activeEraserPage = null
             activeEraserPath.clear()
+            activeEraserRadiusPx = null
+            activeEraserCursorPoint = null
             hasEraserChanges = false
         }
         invalidate()
@@ -563,6 +597,29 @@ class DrawingPDFView(
                 }
                 canvas.drawPath(path, paint)
             }
+        }
+        // Show the actual circular eraser footprint while the finger is down.
+        // This is drawn in the same page-local coordinate system as the ink.
+        val cursor = synchronized(strokeLock) {
+            if (activeEraserPage == pageIndex) activeEraserCursorPoint to activeEraserRadiusPx
+            else null
+        }
+        val cursorPoint = cursor?.first
+        val cursorRadius = cursor?.second
+        if (cursorPoint != null && cursorRadius != null && cursorRadius.isFinite() && cursorRadius > 0f) {
+            val cx = cursorPoint.first * pageWidth
+            val cy = cursorPoint.second * pageHeight
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.argb(38, 21, 101, 192)
+                style = Paint.Style.FILL
+            }
+            val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.rgb(21, 101, 192)
+                style = Paint.Style.STROKE
+                strokeWidth = (pageWidth * 0.0012f).coerceIn(1f, 3f)
+            }
+            canvas.drawCircle(cx, cy, cursorRadius, fill)
+            canvas.drawCircle(cx, cy, cursorRadius, outline)
         }
     }
 
