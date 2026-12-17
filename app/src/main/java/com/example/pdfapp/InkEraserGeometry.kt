@@ -20,7 +20,15 @@ object InkEraserGeometry {
         eraserPath: List<Pair<Float, Float>>, pageWidthPx: Float, pageHeightPx: Float, eraserRadiusPx: Float): Result {
         if (!valid(pageIndex, eraserPath, pageWidthPx, pageHeightPx, eraserRadiusPx)) return Result(strokes, 0, 0)
         val path = eraserPath.map { V((it.first * pageWidthPx).toDouble(), (it.second * pageHeightPx).toDouble()) }
-        val kept = strokes.filterNot { s -> s.pageIndex == pageIndex && touches(s.points, path, pageWidthPx, pageHeightPx, eraserRadiusPx.toDouble()) }
+        val kept = strokes.filterNot { s ->
+            if (s.pageIndex != pageIndex) false
+            else {
+                // The eraser removes the visible ink surface, not only the path centreline.
+                // Expand its circular footprint by half the rendered stroke thickness.
+                val effectiveRadius = eraserRadiusPx.toDouble() + visibleStrokeHalfWidthPx(s, pageWidthPx)
+                touches(s.points, path, pageWidthPx, pageHeightPx, effectiveRadius)
+            }
+        }
         return Result(kept, strokes.size - kept.size, 0)
     }
 
@@ -35,15 +43,20 @@ object InkEraserGeometry {
             if (stroke.pageIndex != pageIndex || stroke.points.isEmpty()) { output += stroke; continue }
             val source = stroke.points.map { V((it.first * pageWidthPx).toDouble(), (it.second * pageHeightPx).toDouble()) }
             if (source.size == 1) {
-                if (!insidePath(source[0], eraser, eraserRadiusPx.toDouble())) output += stroke else removed++
+                val effectiveRadius = eraserRadiusPx.toDouble() + visibleStrokeHalfWidthPx(stroke, pageWidthPx)
+                if (!insidePath(source[0], eraser, effectiveRadius)) output += stroke else removed++
                 continue
             }
             val pieces = ArrayList<MutableList<V>>()
             var current: MutableList<V>? = null
             var touched = false
+            // A circular eraser overlaps the full visible stroke width. Expanding
+            // the swept circle by the stroke's half-width gives the exact centreline
+            // interval that must be removed while preserving the untouched ink.
+            val effectiveRadius = eraserRadiusPx.toDouble() + visibleStrokeHalfWidthPx(stroke, pageWidthPx)
             for (i in 0 until source.lastIndex) {
                 val a = source[i]; val b = source[i + 1]
-                val cuts = erasedIntervals(a, b, eraser, eraserRadiusPx.toDouble())
+                val cuts = erasedIntervals(a, b, eraser, effectiveRadius)
                 if (cuts.isNotEmpty()) touched = true
                 val kept = complement(cuts)
                 for (interval in kept) {
@@ -81,6 +94,21 @@ object InkEraserGeometry {
             }
         }
         return Result(output, removed, fragments)
+    }
+
+
+    private fun visibleStrokeHalfWidthPx(stroke: NormalizedInkStroke, pageWidthPx: Float): Double {
+        val diameter = if (stroke.toolType == "AIRBRUSH") {
+            (pageWidthPx * stroke.airbrushSizeFraction.coerceIn(0.002f, 0.15f))
+                .coerceAtLeast(2f)
+                .coerceAtMost((pageWidthPx * 0.2f).coerceAtLeast(2f))
+        } else if (stroke.widthFraction > 0f && stroke.widthFraction.isFinite()) {
+            pageWidthPx * stroke.widthFraction
+        } else {
+            // Matches DrawingPDFView's default Paint.strokeWidth for legacy strokes.
+            3.5f
+        }
+        return (diameter.coerceAtLeast(0.5f) / 2f).toDouble()
     }
 
     private fun erasedIntervals(a: V, b: V, path: List<V>, r: Double): List<Interval> {
