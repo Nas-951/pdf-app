@@ -3,6 +3,7 @@ package com.example.pdfapp
 import android.graphics.Matrix
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.sqrt
 
 /**
  * Converts PDFView-local screen coordinates into normalized coordinates
@@ -126,24 +127,24 @@ class PdfPageCoordinateMapper {
         if (!viewX.isFinite() || !viewY.isFinite() ||
             !screenRadiusPx.isFinite() || screenRadiusPx <= 0f) return null
 
-        fun mapped(x: Float, y: Float): Pair<Float, Float> {
-            val point = floatArrayOf(x, y)
-            transform.screenToPage.mapPoints(point)
-            return point[0] to point[1]
-        }
-
-        val center = mapped(viewX, viewY)
-        val horizontal = mapped(viewX + screenRadiusPx, viewY)
-        val vertical = mapped(viewX, viewY + screenRadiusPx)
-        val dx = kotlin.math.hypot(
-            (horizontal.first - center.first),
-            (horizontal.second - center.second)
-        )
-        val dy = kotlin.math.hypot(
-            (vertical.first - center.first),
-            (vertical.second - center.second)
-        )
-        val radius = maxOf(dx, dy)
+        // Use only the linear part of the inverse matrix. Mapping (x + radius)
+        // and subtracting the mapped centre loses Float precision when a page is
+        // heavily zoomed and its translation terms become very large. That loss
+        // can collapse the eraser radius to zero at maximum zoom.
+        val values = FloatArray(9)
+        transform.screenToPage.getValues(values)
+        val scaleX = values[Matrix.MSCALE_X]
+        val skewX = values[Matrix.MSKEW_X]
+        val skewY = values[Matrix.MSKEW_Y]
+        val scaleY = values[Matrix.MSCALE_Y]
+        // Largest singular value of the 2x2 linear part. For normal PDF zoom
+        // (uniform scale + rotation) this is simply the inverse zoom factor;
+        // it also remains safe if the renderer introduces a slight skew.
+        val sumSquares = scaleX * scaleX + skewX * skewX + skewY * skewY + scaleY * scaleY
+        val determinant = scaleX * scaleY - skewX * skewY
+        val discriminant = (sumSquares * sumSquares - 4f * determinant * determinant).coerceAtLeast(0f)
+        val maxLinearScale = sqrt((sumSquares + sqrt(discriminant)) / 2f)
+        val radius = screenRadiusPx * maxLinearScale
         return radius.takeIf { it.isFinite() && it > 0f }
     }
 
