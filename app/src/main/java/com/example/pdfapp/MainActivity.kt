@@ -62,6 +62,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
@@ -1026,6 +1028,7 @@ fun PdfViewerScreen(
     var selectedDrawingColor by rememberSaveable { mutableIntStateOf(Color.RED) }
     var drawingStrokeWidthDp by rememberSaveable { mutableStateOf(2.5f) }
     var selectedDrawingTool by rememberSaveable { mutableStateOf("PENCIL") }
+    var isEraserSelected by rememberSaveable { mutableStateOf(false) }
     // Réglages de gomme conservés même lorsque le panneau d'édition est fermé.
     var eraserMode by rememberSaveable { mutableStateOf("PARTIAL") }
     var eraserSizeDp by rememberSaveable { mutableStateOf(18f) }
@@ -1420,14 +1423,14 @@ fun PdfViewerScreen(
                             listOf(
                                 listOf("Dessin", "Texte"),
                                 listOf("Marquage", "Formes"),
-                                listOf("Gomme", "Signature")
+                                listOf("Signature")
                             ).forEach { categoryRow ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     categoryRow.forEach { category ->
-                                        val enabled = category == "Dessin" || category == "Gomme"
+                                        val enabled = category == "Dessin"
                                         androidx.compose.material3.FilterChip(
                                             modifier = Modifier.weight(1f),
                                             selected = false,
@@ -1435,16 +1438,14 @@ fun PdfViewerScreen(
                                                 if (enabled) {
                                                     selectedEditorCategory = category
                                                     showEditorTools = true
-                                                    if (category == "Gomme") {
-                                                        isDrawingMode = true
-                                                        (pdfView as? DrawingPDFView)?.apply {
-                                                            setDrawingEnabled(true)
-                                                            setDrawingEraserMode(eraserMode)
-                                                            if (eraserMode == "PARTIAL") setPartialEraserSizeDp(eraserSizeDp)
-                                                            else setWholeEraserSizeDp(eraserSizeDp)
-                                                        }
-                                                    } else {
-                                                        (pdfView as? DrawingPDFView)?.setDrawingEraserMode("NONE")
+                                                    isEraserSelected = false
+                                                    isDrawingMode = true
+                                                    (pdfView as? DrawingPDFView)?.apply {
+                                                        setDrawingEnabled(true)
+                                                        setDrawingEraserMode("NONE")
+                                                        setDrawingColor(selectedDrawingColor)
+                                                        setDrawingToolType(selectedDrawingTool)
+                                                        setDrawingStrokeWidthDp(drawingStrokeWidthDp)
                                                     }
                                                 }
                                             },
@@ -1459,10 +1460,6 @@ fun PdfViewerScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = {
                                 // Retour change uniquement de catégorie. La session reste en mémoire.
-                                val drawingView = pdfView as? DrawingPDFView
-                                drawingView?.setDrawingEraserMode("NONE")
-                                drawingView?.setDrawingEnabled(false)
-                                isDrawingMode = false
                                 showEditorTools = false
                             }) {
                                 Icon(Icons.Default.ArrowBack, contentDescription = null)
@@ -1477,7 +1474,7 @@ fun PdfViewerScreen(
                         }
                     }
 
-                    if (showEditorTools && selectedEditorCategory == "Gomme") {
+                    if (showEditorTools && selectedEditorCategory == "Dessin" && isEraserSelected) {
                         Text("Mode de gomme", fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             androidx.compose.material3.FilterChip(
@@ -1521,7 +1518,7 @@ fun PdfViewerScreen(
                             valueRange = 4f..80f
                         )
                         Text(
-                            "Pour utiliser la gomme, masque ce panneau avec le bouton Outils en haut. La gomme reste active. Rouvre Outils pour modifier son mode ou sa taille. Cette version efface les traits de la session, pas encore les anciens dessins déjà enregistrés dans le PDF.",
+                            "La gomme fait partie des outils de dessin. Masque ce panneau avec Outils pour travailler sur le PDF ; le mode et le diamètre restent actifs. Cette version efface les traits de la session, pas encore les anciens dessins déjà enregistrés dans le PDF.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1529,19 +1526,63 @@ fun PdfViewerScreen(
                     }
 
                     if (showEditorTools && selectedEditorCategory == "Dessin") {
-                        Text("Outil de dessin", fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            androidx.compose.material3.FilterChip(
-                                selected = selectedDrawingTool == "PENCIL",
-                                onClick = { selectedDrawingTool = "PENCIL"; (pdfView as? DrawingPDFView)?.setDrawingToolType("PENCIL") },
-                                label = { Text("Crayon") }
-                            )
-                            androidx.compose.material3.FilterChip(
-                                selected = selectedDrawingTool == "AIRBRUSH",
-                                onClick = { selectedDrawingTool = "AIRBRUSH"; (pdfView as? DrawingPDFView)?.setDrawingToolType("AIRBRUSH") },
-                                label = { Text("Aérographe") }
-                            )
+                        Text("Outils de dessin", fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            @Composable
+                            fun DrawingToolTile(
+                                label: String,
+                                icon: androidx.compose.ui.graphics.vector.ImageVector,
+                                selected: Boolean,
+                                enabled: Boolean = true,
+                                modifier: Modifier,
+                                onClick: () -> Unit
+                            ) {
+                                Surface(
+                                    modifier = modifier.height(76.dp).clickable(enabled = enabled, onClick = onClick),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tonalElevation = if (selected) 3.dp else 0.dp
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(5.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(icon, contentDescription = label, modifier = Modifier.size(25.dp))
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
+                                }
+                            }
+                            DrawingToolTile("Crayon", Icons.Default.Edit, !isEraserSelected && selectedDrawingTool == "PENCIL", modifier = Modifier.weight(1f)) {
+                                isEraserSelected = false
+                                selectedDrawingTool = "PENCIL"
+                                (pdfView as? DrawingPDFView)?.apply { setDrawingEraserMode("NONE"); setDrawingToolType("PENCIL"); setDrawingEnabled(true) }
+                                isDrawingMode = true
+                            }
+                            DrawingToolTile("Aérographe", Icons.Default.BlurOn, !isEraserSelected && selectedDrawingTool == "AIRBRUSH", modifier = Modifier.weight(1f)) {
+                                isEraserSelected = false
+                                selectedDrawingTool = "AIRBRUSH"
+                                (pdfView as? DrawingPDFView)?.apply { setDrawingEraserMode("NONE"); setDrawingToolType("AIRBRUSH"); setDrawingEnabled(true) }
+                                isDrawingMode = true
+                            }
+                            DrawingToolTile("À venir", Icons.Default.Add, false, enabled = false, modifier = Modifier.weight(1f)) { }
+                            DrawingToolTile("Gomme", Icons.Default.Backspace, isEraserSelected, modifier = Modifier.weight(1f)) {
+                                isEraserSelected = true
+                                isDrawingMode = true
+                                (pdfView as? DrawingPDFView)?.apply {
+                                    setDrawingEnabled(true)
+                                    setDrawingEraserMode(eraserMode)
+                                    if (eraserMode == "PARTIAL") setPartialEraserSizeDp(eraserSizeDp)
+                                    else setWholeEraserSizeDp(eraserSizeDp)
+                                }
+                            }
                         }
+                        if (!isEraserSelected) {
                         if (selectedDrawingTool == "PENCIL") {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1648,32 +1689,6 @@ fun PdfViewerScreen(
                                 showCustomColorDialog = true
                             }) { Text("＋ Couleur personnalisée") }
                         }
-                        HorizontalDivider()
-                        Button(
-                            onClick = {
-                                val drawingView = pdfView as? DrawingPDFView
-                                if (isDrawingMode) {
-                                    // Mettre en pause ne sauvegarde et ne supprime aucun trait.
-                                    drawingView?.setDrawingEraserMode("NONE")
-                                    drawingView?.setDrawingEnabled(false)
-                                    isDrawingMode = false
-                                } else {
-                                    drawingView?.apply {
-                                        setDrawingEraserMode("NONE")
-                                        setDrawingColor(selectedDrawingColor)
-                                        setDrawingToolType(selectedDrawingTool)
-                                        setDrawingStrokeWidthDp(drawingStrokeWidthDp)
-                                        setDrawingEnabled(true)
-                                    }
-                                    isDrawingMode = true
-                                }
-                                // La fenêtre modale intercepte les gestes : la masquer
-                                // après activation/pause pour rendre la page tactile.
-                                showAnnotationMenu = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (isDrawingMode) "Mettre le dessin en pause" else "✏️  Activer le dessin")
                         }
                     }
                     if (!showEditorTools) {
