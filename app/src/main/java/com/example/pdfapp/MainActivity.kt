@@ -1381,16 +1381,11 @@ fun PdfViewerScreen(
         }
     }
 
-    // Fermer le panneau d'édition ne termine jamais la session et ne demande jamais
-    // d'enregistrement. Les traits restent dans DrawingPDFView jusqu'au choix Accueil.
+    // Masquer les outils ne termine pas la session : le dessin ou la gomme
+    // restent actifs sur le PDF. Le bouton Outils permet de rouvrir ce panneau.
     fun closeEditorPanelForReading() {
-        val drawingView = pdfView as? DrawingPDFView
-        drawingView?.setDrawingEraserMode("NONE")
-        drawingView?.setDrawingEnabled(false)
-        isDrawingMode = false
-        showEditorTools = false
         showAnnotationMenu = false
-        // isEditingMode reste vrai : le bouton Outils permet de rouvrir cette session.
+        // Ne pas modifier isDrawingMode, ni le mode de gomme, ni la catégorie.
     }
 
     if (showAnnotationMenu) {
