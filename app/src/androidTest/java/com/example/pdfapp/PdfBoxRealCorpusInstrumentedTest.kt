@@ -1,38 +1,41 @@
+
 package com.example.pdfapp
 
-import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
-import com.tom_roush.pdfbox.pdmodel.PDDocument
-import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
-import com.tom_roush.pdfbox.text.PDFTextStripper
-import com.tom_roush.pdfbox.text.TextPosition
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.ByteArrayOutputStream
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.apache.pdfbox.android.PDFBoxResourceLoader
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject
+import org.apache.pdfbox.text.PDFTextStripper
+import org.apache.pdfbox.text.TextPosition
+import java.io.IOException
 
 @RunWith(AndroidJUnit4::class)
 class PdfBoxRealCorpusInstrumentedTest {
 
-    private val context
-        get() = InstrumentationRegistry.getInstrumentation().targetContext
-
     @Before
-    fun initializePdfBox() {
-        PDFBoxResourceLoader.init(context)
+    fun setUp() {
+        PDFBoxResourceLoader.init(
+            InstrumentationRegistry.getInstrumentation().targetContext
+        )
     }
 
     private fun openCorpus(): PDDocument {
-        val bytes = context.assets.open("naspdfpro_validation.pdf").use { input ->
-            ByteArrayOutputStream().use { output ->
-                input.copyTo(output)
-                output.toByteArray()
-            }
-        }
+        // Les assets androidTest doivent être lus avec le contexte
+        // de l'application de test, et non targetContext.
+        val testContext =
+            InstrumentationRegistry.getInstrumentation().context
+
+        val bytes = testContext.assets
+            .open("naspdfpro_validation.pdf")
+            .use { it.readBytes() }
+
         return PDDocument.load(bytes)
     }
 
@@ -40,72 +43,150 @@ class PdfBoxRealCorpusInstrumentedTest {
     fun opensFourPagesAndExtractsExpectedText() {
         openCorpus().use { document ->
             assertEquals(4, document.numberOfPages)
-            val text = PDFTextStripper().getText(document)
-            assertTrue(text.contains("PAGE1 HELVETICA"))
-            assertTrue(text.contains("PAGE1 TIMES ROMAN"))
-            assertTrue(text.contains("PAGE1 COURIER"))
-            assertTrue(text.contains("Bonjour PDFBox"))
-            assertTrue(text.contains("PAGE2 AFTER Q RESTORED"))
-            assertTrue(text.contains("PAGE3 REFERENCE TEXT"))
-            assertTrue(text.contains("FORM XObject reutilisable"))
+
+            val stripper = PDFTextStripper()
+            val extractedText = stripper.getText(document)
+
+            val expectedTexts = listOf(
+                "PAGE1 HELVETICA",
+                "PAGE1 TIMES ROMAN",
+                "PAGE1 COURIER",
+                "Bonjour PDFBox",
+                "PAGE2 AFTER Q RESTORED",
+                "PAGE3 REFERENCE TEXT",
+                "FORM XObject reutilisable"
+            )
+
+            for (expected in expectedTexts) {
+                assertTrue(
+                    "Texte absent du PDF : $expected",
+                    extractedText.contains(expected)
+                )
+            }
         }
     }
 
     @Test
     fun pageOneContainsStandardAndEmbeddedFontResources() {
         openCorpus().use { document ->
-            val resources = document.getPage(0).resources
-            val fonts = resources.fontNames.mapNotNull { name ->
-                runCatching { resources.getFont(name) }.getOrNull()
-            }
-            assertTrue("Expected several font resources, found ${fonts.size}", fonts.size >= 3)
-            val hasEmbeddedFont = fonts.any { font ->
+            val page = document.getPage(0)
+            val resources = page.resources
+
+            assertNotNull(resources)
+
+            val fontNames = resources.fontNames
+            assertTrue(
+                "La page 1 ne contient pas au moins trois polices",
+                fontNames.count() >= 3
+            )
+
+            var hasEmbeddedFont = false
+
+            for (fontName in fontNames) {
+                val font = resources.getFont(fontName)
                 val descriptor = font.fontDescriptor
-                descriptor != null && (
-                    descriptor.fontFile != null ||
-                    descriptor.fontFile2 != null ||
-                    descriptor.fontFile3 != null
-                )
+
+                if (descriptor != null) {
+                    if (
+                        descriptor.fontFile != null ||
+                        descriptor.fontFile2 != null ||
+                        descriptor.fontFile3 != null
+                    ) {
+                        hasEmbeddedFont = true
+                    }
+                }
             }
-            assertTrue("Expected at least one embedded font on page 1", hasEmbeddedFont)
+
+            assertTrue(
+                "Aucune police intégrée détectée sur la page 1",
+                hasEmbeddedFont
+            )
         }
     }
 
     @Test
     fun formXObjectIsPresentAndItsTextIsExtractedTwice() {
         openCorpus().use { document ->
-            val resources = document.getPage(3).resources
-            val forms = resources.xObjectNames.mapNotNull { name ->
-                runCatching { resources.getXObject(name) }.getOrNull()
-            }.filterIsInstance<PDFormXObject>()
-            assertTrue("Expected a Form XObject on page 4", forms.isNotEmpty())
+            val page = document.getPage(3)
+            val resources = page.resources
 
-            val text = PDFTextStripper().getText(document)
-            val occurrences = Regex("FORM XObject reutilisable").findAll(text).count()
-            assertEquals("The reusable form should be extracted twice", 2, occurrences)
+            assertNotNull(resources)
+
+            var formCount = 0
+
+            for (name in resources.xObjectNames) {
+                val xObject = resources.getXObject(name)
+
+                if (xObject is PDFormXObject) {
+                    formCount++
+                }
+            }
+
+            assertTrue(
+                "Aucun Form XObject trouvé sur la page 4",
+                formCount >= 1
+            )
+
+            val stripper = PDFTextStripper()
+            val extractedText = stripper.getText(document)
+
+            val occurrences = extractedText
+                .split("FORM XObject reutilisable")
+                .size - 1
+
+            assertEquals(
+                "Le texte du Form XObject doit être extrait deux fois",
+                2,
+                occurrences
+            )
         }
     }
 
     @Test
     fun extractedTextPositionsAreFiniteAndNonEmpty() {
         openCorpus().use { document ->
+
             val positions = mutableListOf<TextPosition>()
+
             val stripper = object : PDFTextStripper() {
-                override fun processTextPosition(text: TextPosition) {
+                override fun processTextPosition(
+                    text: TextPosition
+                ) {
                     positions.add(text)
                     super.processTextPosition(text)
                 }
             }
+
             stripper.startPage = 2
             stripper.endPage = 2
+
             stripper.getText(document)
 
-            assertFalse("Expected text positions on page 2", positions.isEmpty())
-            positions.forEach { position ->
-                assertTrue(position.x.isFinite())
-                assertTrue(position.y.isFinite())
-                assertTrue(position.width.isFinite())
-                assertTrue(position.height.isFinite())
+            assertTrue(
+                "Aucune position de texte extraite sur la page 2",
+                positions.isNotEmpty()
+            )
+
+            for (position in positions) {
+                assertTrue(
+                    "Coordonnée X non finie",
+                    position.x.isFinite()
+                )
+
+                assertTrue(
+                    "Coordonnée Y non finie",
+                    position.y.isFinite()
+                )
+
+                assertTrue(
+                    "Largeur non finie",
+                    position.width.isFinite()
+                )
+
+                assertTrue(
+                    "Hauteur non finie",
+                    position.height.isFinite()
+                )
             }
         }
     }
