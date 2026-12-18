@@ -1,20 +1,21 @@
-
 package com.example.pdfapp
 
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
+
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
-import org.apache.pdfbox.android.PDFBoxResourceLoader
-import org.apache.pdfbox.pdmodel.PDDocument
-import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject
-import org.apache.pdfbox.text.PDFTextStripper
-import org.apache.pdfbox.text.TextPosition
-import java.io.IOException
+
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
+import com.tom_roush.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.text.TextPosition
 
 @RunWith(AndroidJUnit4::class)
 class PdfBoxRealCorpusInstrumentedTest {
@@ -27,8 +28,8 @@ class PdfBoxRealCorpusInstrumentedTest {
     }
 
     private fun openCorpus(): PDDocument {
-        // Les assets androidTest doivent être lus avec le contexte
-        // de l'application de test, et non targetContext.
+        // Les assets androidTest sont accessibles avec le contexte
+        // de l'application de test.
         val testContext =
             InstrumentationRegistry.getInstrumentation().context
 
@@ -75,6 +76,7 @@ class PdfBoxRealCorpusInstrumentedTest {
             assertNotNull(resources)
 
             val fontNames = resources.fontNames
+
             assertTrue(
                 "La page 1 ne contient pas au moins trois polices",
                 fontNames.count() >= 3
