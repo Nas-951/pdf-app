@@ -3,6 +3,7 @@ package com.example.pdfapp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.pdfapp.audit.PdfBoxFormTextPositionAudit
+import com.example.pdfapp.audit.PdfBoxFormTextTraversalAudit
 import com.example.pdfapp.audit.PdfFormTextTraversalAudit
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -51,7 +52,11 @@ class PdfBoxNestedFormInstrumentedTest {
             assertEquals(1, document.numberOfPages)
             val text = PDFTextStripper().getText(document)
             val occurrences = Regex("INNER NESTED FORM TEXT").findAll(text).count()
-            assertEquals("Nested Form text should appear for both invocations", 2, occurrences)
+            assertEquals(
+                "Nested Form text should appear for both invocations",
+                2,
+                occurrences
+            )
         }
     }
 
@@ -68,24 +73,58 @@ class PdfBoxNestedFormInstrumentedTest {
             val traversal = requireNotNull(result.traversal) {
                 "Expected a complete Form traversal result"
             }
-            assertEquals(PdfFormTextTraversalAudit.Status.COMPLETE, traversal.status)
-            assertEquals("Expected page -> outer form -> inner form", 2, traversal.maximumDepth)
+            assertEquals(
+                PdfFormTextTraversalAudit.Status.COMPLETE,
+                traversal.status
+            )
+            assertEquals(
+                "Expected page -> outer form -> inner form",
+                2,
+                traversal.maximumDepth
+            )
 
             val innerVisits = traversal.visits.filter {
-                it.kind == PdfFormTextTraversalAudit.ScopeKind.FORM && it.depth == 2
+                it.kind == PdfFormTextTraversalAudit.ScopeKind.FORM &&
+                    it.depth == 2
             }
-            assertEquals("The nested Form must be visited once per outer invocation", 2, innerVisits.size)
+
+            assertEquals(
+                "The nested Form must be visited once per outer invocation",
+                2,
+                innerVisits.size
+            )
 
             val first = innerVisits[0].effectiveMatrix
             val second = innerVisits[1].effectiveMatrix
-            assertTrue("First invocation should include the page scale", abs(first.a - 2.5) < 0.02)
-            assertTrue("First invocation should include the page/form Y scale", abs(first.d - 1.2) < 0.02)
-            assertTrue("First invocation should include composed X translation", abs(first.e - 54.0) < 0.05)
-            assertTrue("First invocation should include composed Y translation", abs(first.f - 116.5) < 0.05)
-            assertTrue("Second invocation must retain its distinct rotation/translation", first != second)
-            assertTrue("Second invocation X translation should differ", abs(second.e - first.e) > 10.0)
-            assertTrue("Second invocation Y translation should differ", abs(second.f - first.f) > 10.0)
 
+            assertTrue(
+                "First invocation should include the page scale",
+                abs(first.a - 2.5) < 0.02
+            )
+            assertTrue(
+                "First invocation should include the page/form Y scale",
+                abs(first.d - 1.2) < 0.02
+            )
+            assertTrue(
+                "First invocation should include composed X translation",
+                abs(first.e - 54.0) < 0.05
+            )
+            assertTrue(
+                "First invocation should include composed Y translation",
+                abs(first.f - 116.5) < 0.05
+            )
+            assertTrue(
+                "Second invocation must retain its distinct rotation/translation",
+                first != second
+            )
+            assertTrue(
+                "Second invocation X translation should differ",
+                abs(second.e - first.e) > 10.0
+            )
+            assertTrue(
+                "Second invocation Y translation should differ",
+                abs(second.f - first.f) > 10.0
+            )
         }
     }
 
@@ -98,12 +137,18 @@ class PdfBoxNestedFormInstrumentedTest {
                 PdfBoxFormTextPositionAudit.Status.COMPLETE,
                 result.status
             )
+
             val aggregate = requireNotNull(result.aggregate) {
                 "Expected aggregated text-position results"
             }
-            assertEquals(2, aggregate.visits.count {
-                it.kind == PdfFormTextTraversalAudit.ScopeKind.FORM && it.depth == 2
-            })
+
+            assertEquals(
+                2,
+                aggregate.visits.count {
+                    it.kind == PdfFormTextTraversalAudit.ScopeKind.FORM &&
+                        it.depth == 2
+                }
+            )
         }
     }
 }
