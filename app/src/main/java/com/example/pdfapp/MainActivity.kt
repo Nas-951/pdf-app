@@ -16,6 +16,7 @@ import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import android.util.Log
 import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -246,6 +247,22 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         }
     }
 
+    // Conserve l'accès aux PDF créés afin que les URI content:// restent
+    // accessibles après fermeture complète et redémarrage de l'application.
+    val persistCreatedPdfPermission: (Uri) -> Boolean = { uri ->
+        try {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+            true
+        } catch (e: Exception) {
+            Log.w("NasPdfPRO", "Impossible de conserver les autorisations du PDF créé : $uri", e)
+            false
+        }
+    }
+
     var pendingPreparedHighlight by remember { mutableStateOf<File?>(null) }
     var pendingHighlightCount by remember { mutableIntStateOf(0) }
     val createHighlightedPdfLauncher = rememberLauncherForActivityResult(
@@ -257,6 +274,14 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         pendingHighlightCount = 0
 
         if (destinationUri != null && preparedFile != null) {
+            val permissionSaved = persistCreatedPdfPermission(destinationUri)
+            if (!permissionSaved) {
+                Toast.makeText(
+                    context,
+                    "PDF enregistré, mais l'accès après redémarrage n'a pas pu être garanti.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             viewModel.copyPreparedHighlight(
                 preparedFile,
                 annotationCount,
@@ -277,6 +302,14 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         val preparedFile = pendingPreparedInk
         val annotationCount = pendingInkCount
         if (destinationUri != null && preparedFile != null) {
+            val permissionSaved = persistCreatedPdfPermission(destinationUri)
+            if (!permissionSaved) {
+                Toast.makeText(
+                    context,
+                    "PDF enregistré, mais l'accès après redémarrage n'a pas pu être garanti.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
             viewModel.copyPreparedInkDrawing(preparedFile, annotationCount, destinationUri) { success, message ->
                 if (success && pendingPreparedInk == preparedFile) {
                     pendingPreparedInk = null
