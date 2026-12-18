@@ -1,3 +1,4 @@
+
 name: PDFBox Android real corpus tests
 
 on:
@@ -15,11 +16,12 @@ jobs:
   instrumented-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # Reprend la préparation exacte du workflow de compilation de pdf-app-main(13).
+      # Restaure la bibliothèque PDF locale intégrée au projet.
       - name: Restore the embedded local PDF viewer library
         run: unzip -o NasPDF-integre-poignees-goutte-test.zip "android-pdf-viewer/*" "settings.gradle.kts" "app/build.gradle.kts"
 
@@ -34,33 +36,46 @@ jobs:
           }
           EOF
 
-      # Ajoute les réglages de test sans changer la dépendance locale du lecteur.
+      # Ajoute les réglages de test sans supprimer la dépendance locale.
       - name: Add Android instrumented test dependencies
         run: |
           python3 - <<'PYCODE'
           from pathlib import Path
+
           p = Path("app/build.gradle.kts")
           s = p.read_text()
+
           if "testInstrumentationRunner" not in s:
               needle = '        versionName = "1.0"'
               if needle not in s:
                   raise SystemExit("versionName introuvable dans app/build.gradle.kts")
-              s = s.replace(needle, needle + '\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"', 1)
+              s = s.replace(
+                  needle,
+                  needle + '\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"',
+                  1
+              )
+
           deps = [
               '    androidTestImplementation("androidx.test:runner:1.6.2")',
               '    androidTestImplementation("androidx.test:rules:1.6.1")',
               '    androidTestImplementation("androidx.test.ext:junit:1.2.1")',
           ]
+
           pos = s.rfind("}")
           if pos < 0:
               raise SystemExit("Bloc dependencies introuvable")
+
           for dep in deps:
               if dep not in s:
                   s = s[:pos] + dep + "\n" + s[pos:]
                   pos += len(dep) + 2
+
           p.write_text(s)
+
           if 'implementation(project(":android-pdf-viewer"))' not in s:
-              raise SystemExit("Dépendance locale :android-pdf-viewer absente : arrêt de sécurité")
+              raise SystemExit(
+                  "Dépendance locale :android-pdf-viewer absente : arrêt de sécurité"
+              )
           PYCODE
 
       - name: Set up JDK 17
@@ -74,6 +89,14 @@ jobs:
         with:
           gradle-version: '8.13'
 
+      # Prépare l'accélération matérielle de l'émulateur Android.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Démarre l'émulateur avant de lancer les vrais tests PDFBox.
       - name: Run PDFBox instrumented tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -81,6 +104,9 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
           script: gradle :app:connectedDebugAndroidTest --stacktrace
 
       - name: Upload instrumented test reports
