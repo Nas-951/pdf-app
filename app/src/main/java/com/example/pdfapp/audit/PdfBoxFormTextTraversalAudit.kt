@@ -32,7 +32,8 @@ object PdfBoxFormTextTraversalAudit {
         val maxDepth: Int = 64,
         val maxResourceNameCharacters: Int = 256,
         val maxMatrixMagnitude: Double = 1.0e12,
-        val maxComposedMatrixMagnitude: Double = 1.0e15
+        val maxComposedMatrixMagnitude: Double = 1.0e15,
+        val maxGraphicsStateDepth: Int = 256
     )
 
     enum class Status { COMPLETE, INCOMPLETE, FAILED }
@@ -71,7 +72,7 @@ object PdfBoxFormTextTraversalAudit {
         if (limits.maxPages <= 0 || limits.maxScopes <= 0 || limits.maxFormInvocations <= 0 ||
             limits.maxDecodedBytesPerStream < 0L || limits.maxTokensPerStream <= 0 ||
             limits.maxTotalTokens <= 0L || limits.maxPendingOperands <= 0 || limits.maxDepth < 0 ||
-            limits.maxResourceNameCharacters <= 0 || !limits.maxMatrixMagnitude.isFinite() ||
+            limits.maxResourceNameCharacters <= 0 || limits.maxGraphicsStateDepth <= 0 || !limits.maxMatrixMagnitude.isFinite() ||
             limits.maxMatrixMagnitude <= 0.0 || !limits.maxComposedMatrixMagnitude.isFinite() ||
             limits.maxComposedMatrixMagnitude <= 0.0
         ) return result(Status.FAILED, listOf("INVALID_LIMITS"))
@@ -152,6 +153,26 @@ object PdfBoxFormTextTraversalAudit {
                 val parser = PDFStreamParser(content)
                 val pending = ArrayList<COSBase>(8)
                 var streamTokens = 0
+                // Track the caller's CTM at every Do. A Form's /Matrix is applied
+                // after the CTM active at the invocation point. q/Q save and restore
+                // that CTM exactly as they do in the page/Form graphics state.
+                var graphicsMatrix = PdfFormTextTraversalAudit.Matrix.IDENTITY
+                val graphicsStack = java.util.ArrayDeque<PdfFormTextTraversalAudit.Matrix>()
+
+                fun readNumbers(expected: Int): List<Double>? {
+                    if (pending.size != expected) return null
+                    val values = ArrayList<Double>(expected)
+                    for (operand in pending) {
+                        val number = operand as? com.tom_roush.pdfbox.cos.COSNumber ?: return null
+                        val value = number.doubleValue()
+                        if (!value.isFinite() || kotlin.math.abs(value) > limits.maxMatrixMagnitude) return null
+                        values += value
+                    }
+                    return values
+                }
+
+                fun validComposed(matrix: PdfFormTextTraversalAudit.Matrix): Boolean =
+                    matrix.values().all { it.isFinite() && kotlin.math.abs(it) <= limits.maxComposedMatrixMagnitude }
                 while (true) {
                     val token = try { parser.parseNextToken() } catch (_: PdfAuditBoundedInputStream.LimitExceededException) {
                         streamMark("DECODED_BYTE_LIMIT")
@@ -180,6 +201,31 @@ object PdfBoxFormTextTraversalAudit {
                                 streamMark("INLINE_IMAGE_NOT_AUDITED")
                                 break
                             }
+                            when (operatorName) {
+                                "q" -> {
+                                    if (pending.isNotEmpty()) streamMark("GRAPHICS_STATE_OPERANDS_INVALID")
+                                    else if (graphicsStack.size >= limits.maxGraphicsStateDepth) streamMark("GRAPHICS_STATE_DEPTH_LIMIT")
+                                    else graphicsStack.addLast(graphicsMatrix)
+                                }
+                                "Q" -> {
+                                    if (pending.isNotEmpty()) streamMark("GRAPHICS_STATE_OPERANDS_INVALID")
+                                    else if (graphicsStack.isEmpty()) streamMark("UNMATCHED_GRAPHICS_STATE_RESTORE")
+                                    else graphicsMatrix = graphicsStack.removeLast()
+                                }
+                                "cm" -> {
+                                    val values = readNumbers(6)
+                                    if (values == null) {
+                                        streamMark("CM_OPERANDS_INVALID")
+                                    } else {
+                                        val local = PdfFormTextTraversalAudit.Matrix(
+                                            values[0], values[1], values[2], values[3], values[4], values[5]
+                                        )
+                                        val composed = graphicsMatrix.compose(local)
+                                        if (!validComposed(composed)) streamMark("GRAPHICS_MATRIX_LIMIT")
+                                        else graphicsMatrix = composed
+                                    }
+                                }
+                            }
                             if (operatorName == "Do") {
                                 doOperators++
                                 val resourceName = (pending.singleOrNull() as? COSName)?.name
@@ -199,11 +245,20 @@ object PdfBoxFormTextTraversalAudit {
                                             if (formInvocations > limits.maxFormInvocations) {
                                                 streamMark("FORM_INVOCATION_LIMIT")
                                             } else {
-                                                val targetMatrix = matrixOf(xObject.matrix)
-                                                if (targetMatrix == null) streamMark("FORM_MATRIX_UNAVAILABLE")
-                                                else invocations += PdfFormTextTraversalAudit.Invocation(
-                                                    resourceName, targetId, targetMatrix
-                                                )
+                                                val formMatrix = matrixOf(xObject.matrix)
+                                                if (formMatrix == null) {
+                                                    streamMark("FORM_MATRIX_UNAVAILABLE")
+                                                } else {
+                                                    // Form invocation matrix = caller CTM at Do × Form /Matrix.
+                                                    val invocationMatrix = graphicsMatrix.compose(formMatrix)
+                                                    if (!validComposed(invocationMatrix) || invocationMatrix.values().any {
+                                                            kotlin.math.abs(it) > limits.maxMatrixMagnitude
+                                                        }) {
+                                                        streamMark("FORM_INVOCATION_MATRIX_LIMIT")
+                                                    } else invocations += PdfFormTextTraversalAudit.Invocation(
+                                                        resourceName, targetId, invocationMatrix
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -221,6 +276,8 @@ object PdfBoxFormTextTraversalAudit {
                         else -> streamMark("UNSUPPORTED_PARSER_TOKEN")
                     }
                 }
+                if (pending.isNotEmpty()) streamMark("TRAILING_OPERANDS_WITHOUT_OPERATOR")
+                if (graphicsStack.isNotEmpty()) streamMark("UNCLOSED_GRAPHICS_STATE_SAVE")
                 if (bounded?.limitExceeded == true) streamMark("DECODED_BYTE_LIMIT")
                 if (bounded?.reachedUnderlyingEof != true && streamStatus == PdfFormTextTraversalAudit.StreamStatus.COMPLETE) {
                     streamMark("STREAM_END_NOT_CONFIRMED")
