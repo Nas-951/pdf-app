@@ -51,6 +51,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     val thumbnails = mutableStateMapOf<String, Bitmap>()
     private val loadingThumbnails = mutableSetOf<String>()
 
+    // Identifie le chargement PDF le plus récent pour ignorer les résultats tardifs.
+    // Cela évite qu'un ancien chargement réouvre un document après un retour à l'accueil.
+    private var pdfLoadGeneration = 0
+
     // Liste des PDF trouvés automatiquement
     private val _folderPdfs =
         MutableStateFlow<List<DocumentFile>>(emptyList())
@@ -1068,9 +1072,12 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 items
             }
 
-            _uiState.value = _uiState.value.copy(
-                tocItems = toc
-            )
+            // Un ancien calcul de table des matières ne doit pas modifier le PDF courant.
+            if (_uiState.value.currentUri == uriStr) {
+                _uiState.value = _uiState.value.copy(
+                    tocItems = toc
+                )
+            }
         }
     }
 
@@ -1123,7 +1130,9 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadPdf(uri: Uri, startPage: Int = 0) {
+        val generation = ++pdfLoadGeneration
         viewModelScope.launch {
+            if (generation != pdfLoadGeneration) return@launch
 
             _uiState.value = PdfUiState(isLoading = true)
 
@@ -1147,6 +1156,10 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
 
+            // Un autre PDF a pu être demandé pendant la lecture du premier.
+            // Dans ce cas, le résultat de ce chargement n'est plus valable.
+            if (generation != pdfLoadGeneration) return@launch
+
             if (total == 0) {
                 _uiState.value = PdfUiState(
                     error = "Impossible d'ouvrir ce PDF"
@@ -1162,6 +1175,8 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
             val uriStr = uri.toString()
 
             val metadata = getFileMetadata(uri)
+            if (generation != pdfLoadGeneration) return@launch
+
             recentStore.addOrUpdate(
                 RecentPdf(
                     uri = uriStr,
@@ -1218,6 +1233,8 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun reset() {
+        // Invalide tout chargement encore en cours avant de revenir à l'accueil.
+        pdfLoadGeneration++
         _uiState.value = PdfUiState()
         _bookmarks.value = emptyList()
         refreshRecents()
