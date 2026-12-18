@@ -28,8 +28,6 @@ class PdfBoxRealCorpusInstrumentedTest {
     }
 
     private fun openCorpus(): PDDocument {
-        // Les assets androidTest sont accessibles avec le contexte
-        // de l'application de test.
         val testContext =
             InstrumentationRegistry.getInstrumentation().context
 
@@ -147,7 +145,6 @@ class PdfBoxRealCorpusInstrumentedTest {
     @Test
     fun extractedTextPositionsAreFiniteAndNonEmpty() {
         openCorpus().use { document ->
-
             val positions = mutableListOf<TextPosition>()
 
             val stripper = object : PDFTextStripper() {
