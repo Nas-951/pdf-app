@@ -49,7 +49,10 @@ class PdfBoxImageDoOccurrenceInstrumentedTest {
             PDPageContentStream(document, page).use { content ->
                 content.drawImage(image, 10f, 20f, 30f, 40f)
                 content.saveGraphicsState()
-                content.transform(Matrix.getScaleTranslateInstance(2f, 3f, 100f, 200f))
+                // Compose translation then scale. The PDFBox Android Matrix API
+                // exposes these two factories; getScaleTranslateInstance is absent.
+                content.transform(Matrix.getTranslateInstance(100f, 200f))
+                content.transform(Matrix.getScaleInstance(2f, 3f))
                 content.drawImage(image, 5f, 7f, 8f, 9f)
                 content.restoreGraphicsState()
                 content.drawImage(image, 1f, 2f, 4f, 5f)
@@ -83,5 +86,4 @@ class PdfBoxImageDoOccurrenceInstrumentedTest {
             assertTrue(abs(third.f - 2.0) < 0.001)
         }
     }
-
 }
