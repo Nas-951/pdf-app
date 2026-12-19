@@ -58,6 +58,7 @@ object PdfBoxPathGeometryCapture {
         var streamsScanned = 0
         var totalTokens = 0L
         var operatorsScanned = 0L
+        var currentSourceStreamId = ""
         var capture = PdfPathGeometryCapture(0)
 
         fun mark(code: String, failed: Boolean = false) {
@@ -79,7 +80,10 @@ object PdfBoxPathGeometryCapture {
             val resources = stream.resources ?: inheritedResources
             if (resources == null) { mark("RESOURCES_MISSING:$scope"); return }
             streamsScanned++
+            val previousSourceStreamId = currentSourceStreamId
+            currentSourceStreamId = scope
             capture.setOccurrencePath(occurrence)
+            capture.setSourceStreamId(scope)
             var bounded: PdfAuditBoundedInputStream? = null
             try {
                 val content = object : PDContentStream {
@@ -110,6 +114,7 @@ object PdfBoxPathGeometryCapture {
                     }
                     opIndex++
                     operatorsScanned++
+                    capture.setCurrentOperatorIndex(opIndex)
                     val op = token.name
                     if (op == "BI") { mark("INLINE_IMAGE_NOT_AUDITED:$scope"); break }
                     fun nums(n: Int): List<Double>? {
@@ -210,7 +215,11 @@ object PdfBoxPathGeometryCapture {
                 if (bounded?.limitExceeded == true) mark("DECODED_BYTE_LIMIT:$scope")
                 if (bounded?.reachedUnderlyingEof != true) mark("STREAM_END_UNCONFIRMED:$scope")
             } catch (_: Exception) { mark("PATH_CAPTURE_FAILED:$scope", true) }
-            finally { try { bounded?.close() } catch (_: Exception) { } }
+            finally {
+                try { bounded?.close() } catch (_: Exception) { }
+                currentSourceStreamId = previousSourceStreamId
+                capture.setSourceStreamId(previousSourceStreamId)
+            }
         }
 
         try {
