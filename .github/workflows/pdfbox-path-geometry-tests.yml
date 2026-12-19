@@ -1,0 +1,148 @@
+name: PDFBox Android path geometry capture tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "app/src/androidTest/java/com/example/pdfapp/audit/PdfPathGeometryCapture.kt"
+      - "app/src/androidTest/java/com/example/pdfapp/audit/PdfBoxPathGeometryCapture.kt"
+      - "app/src/androidTest/java/com/example/pdfapp/PdfBoxPathGeometryCaptureInstrumentedTest.kt"
+      - ".github/workflows/pdfbox-path-geometry-tests.yml"
+
+jobs:
+  path-geometry-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Restore the embedded local PDF viewer library
+        run: unzip -o NasPDF-integre-poignees-goutte-test.zip "android-pdf-viewer/*" "settings.gradle.kts" "app/build.gradle.kts"
+
+      - name: Add Google Maven Central mirror
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p = Path("settings.gradle.kts")
+          s = p.read_text()
+          marker = "dependencyResolutionManagement {"
+          if marker not in s:
+              raise SystemExit("Bloc dependencyResolutionManagement introuvable")
+          start = s.index(marker)
+          repo_start = s.index("repositories {", start)
+          central = s.index("mavenCentral()", repo_start)
+          mirror = 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+          if mirror not in s:
+              s = s[:central] + mirror + "\n        " + s[central:]
+          p.write_text(s)
+          print("Miroir Maven ajouté avant Maven Central.")
+          PYCODE
+
+      - name: Configure Gradle plugins
+        run: |
+          cat > build.gradle.kts <<'EOF_GRADLE'
+          plugins {
+              id("com.android.application") version "8.11.0" apply false
+              id("com.android.library") version "8.11.0" apply false
+              id("org.jetbrains.kotlin.android") version "2.2.20" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.2.20" apply false
+          }
+          EOF_GRADLE
+
+      - name: Add Android instrumented test dependencies
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          s = p.read_text()
+
+          if "testInstrumentationRunner" not in s:
+              needle = '        versionName = "1.0"'
+              if needle not in s:
+                  raise SystemExit("versionName introuvable")
+              s = s.replace(
+                  needle,
+                  needle + '\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"',
+                  1
+              )
+
+          deps = [
+              '    androidTestImplementation("androidx.test:runner:1.6.2")',
+              '    androidTestImplementation("androidx.test:rules:1.6.1")',
+              '    androidTestImplementation("androidx.test.ext:junit:1.2.1")',
+          ]
+
+          start = s.find("dependencies {")
+          if start < 0:
+              raise SystemExit("Bloc dependencies introuvable")
+
+          depth = 0
+          end = -1
+
+          for i in range(start, len(s)):
+              if s[i] == "{":
+                  depth += 1
+              elif s[i] == "}":
+                  depth -= 1
+                  if depth == 0:
+                      end = i
+                      break
+
+          if end < 0:
+              raise SystemExit("Fin du bloc dependencies introuvable")
+
+          block = s[start:end]
+
+          for dep in deps:
+              if dep not in s:
+                  block += "\n" + dep
+
+          s = s[:start] + block + s[end:]
+
+          if 'implementation(project(":android-pdf-viewer"))' not in s:
+              raise SystemExit("Dépendance locale android-pdf-viewer absente")
+
+          p.write_text(s)
+          print("Dépendances des tests instrumentés vérifiées.")
+          PYCODE
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Run path geometry capture integration test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: gradle :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.pdfapp.PdfBoxPathGeometryCaptureInstrumentedTest --stacktrace
+
+      - name: Upload path geometry test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdfbox-path-geometry-test-reports
+          path: app/build/reports/androidTests/connected/
+          if-no-files-found: warn
