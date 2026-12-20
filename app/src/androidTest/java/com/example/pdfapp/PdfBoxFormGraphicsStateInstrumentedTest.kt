@@ -68,6 +68,25 @@ class PdfBoxFormGraphicsStateInstrumentedTest {
                 .firstOrNull()
                 ?: throw AssertionError("Expected an outer Form XObject on the test page")
 
+            // Capture the corpus baseline before appending anything. The nested
+            // corpus already contains multiple inner-Form visits, so a fixed
+            // expected count (4 or 5) would couple this regression to that fixture.
+            val baselineTextOccurrences = Regex("INNER NESTED FORM TEXT")
+                .findAll(PDFTextStripper().getText(document)).count()
+            val baselineResult = PdfBoxFormTextTraversalAudit.audit(document)
+            assertEquals(
+                "Baseline Form traversal must complete: ${baselineResult.reasons}",
+                PdfBoxFormTextTraversalAudit.Status.COMPLETE,
+                baselineResult.status
+            )
+            val baselineTraversal = requireNotNull(baselineResult.traversal) {
+                "Expected complete baseline Form traversal"
+            }
+            val baselineInnerVisitCount = baselineTraversal.visits.count {
+                it.kind == PdfFormTextTraversalAudit.ScopeKind.FORM && it.depth == 2
+            }
+            assertTrue("The nested corpus must contain inner Form visits", baselineInnerVisitCount > 0)
+
             PDPageContentStream(
                 document,
                 page,
@@ -92,8 +111,8 @@ class PdfBoxFormGraphicsStateInstrumentedTest {
             val text = PDFTextStripper().getText(document)
             val textOccurrences = Regex("INNER NESTED FORM TEXT").findAll(text).count()
             assertEquals(
-                "The corpus has one original nested text occurrence; three appended calls make four",
-                4,
+                "Three appended outer-Form calls should add three nested text occurrences",
+                baselineTextOccurrences + 3,
                 textOccurrences
             )
 
@@ -113,16 +132,18 @@ class PdfBoxFormGraphicsStateInstrumentedTest {
                 it.kind == PdfFormTextTraversalAudit.ScopeKind.FORM && it.depth == 2
             }
             assertEquals(
-                "One original visit plus three appended visits should reach the nested Form",
-                4,
+                "Three appended outer-Form calls should add three inner-Form visits",
+                baselineInnerVisitCount + 3,
                 innerVisits.size
             )
 
-            // Visit order: original corpus invocation, appended baseline,
-            // transformed invocation inside q/Q, then baseline after Q.
-            val baselineBeforeQ = innerVisits[1].effectiveMatrix
-            val transformedInsideQ = innerVisits[2].effectiveMatrix
-            val baselineAfterQ = innerVisits[3].effectiveMatrix
+            // The baseline can contain more than one inner visit. The three
+            // appended calls follow it in stream order: baseline, transformed,
+            // then baseline after Q.
+            val appendedStart = baselineInnerVisitCount
+            val baselineBeforeQ = innerVisits[appendedStart].effectiveMatrix
+            val transformedInsideQ = innerVisits[appendedStart + 1].effectiveMatrix
+            val baselineAfterQ = innerVisits[appendedStart + 2].effectiveMatrix
 
             fun assertMatrixClose(
                 expected: PdfFormTextTraversalAudit.Matrix,
