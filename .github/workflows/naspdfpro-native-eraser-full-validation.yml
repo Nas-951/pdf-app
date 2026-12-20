@@ -1,152 +1,130 @@
-name: Nas PDF PRO - validation complète des gommes natives
+name: Nas PDF PRO - Native Eraser Full Validation
 
 on:
   workflow_dispatch:
   push:
-    branches: ["main"]
+    branches:
+      - main
     paths:
-      - "app/src/main/**"
-      - "app/src/androidTest/**"
-      - "audit-tests/**"
-      - "app/build.gradle.kts"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "NasPDF-integre-poignees-goutte-test.zip"
-      - ".github/workflows/naspdfpro-native-eraser-full-validation.yml"
+      - 'app/src/main/**'
+      - 'app/src/androidTest/**'
+      - 'audit-tests/**'
+      - 'app/build.gradle.kts'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'NasPDF-integre-poignees-goutte-test.zip'
+      - '.github/workflows/naspdfpro-native-eraser-full-validation.yml'
 
 permissions:
   contents: read
 
 jobs:
-  native-eraser-full-validation:
+  build-and-instrumented-tests:
+    name: Android build and native eraser tests
     runs-on: ubuntu-latest
     timeout-minutes: 90
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify and restore the embedded PDF viewer library
-        run: |
-          unzip -t NasPDF-integre-poignees-goutte-test.zip
-          unzip -o NasPDF-integre-poignees-goutte-test.zip "android-pdf-viewer/*" "settings.gradle.kts" "app/build.gradle.kts"
-
-      - name: Configure Maven mirror
-        run: |
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          p = Path("settings.gradle.kts")
-          s = p.read_text()
-          marker = "dependencyResolutionManagement {"
-          if marker not in s:
-              raise SystemExit("dependencyResolutionManagement introuvable")
-          start = s.index(marker)
-          repo_start = s.index("repositories {", start)
-          central = s.index("mavenCentral()", repo_start)
-          mirror = 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
-          if mirror not in s:
-              s = s[:central] + mirror + "\n        " + s[central:]
-          p.write_text(s)
-          PYCODE
-
-      - name: Pin Android and Kotlin Gradle plugins
-        run: |
-          cat > build.gradle.kts <<'EOF_GRADLE'
-          plugins {
-              id("com.android.application") version "8.11.0" apply false
-              id("com.android.library") version "8.11.0" apply false
-              id("org.jetbrains.kotlin.android") version "2.2.20" apply false
-              id("org.jetbrains.kotlin.plugin.compose") version "2.2.20" apply false
-          }
-          EOF_GRADLE
-
-      - name: Configure Android instrumented tests
-        run: |
-          python3 - <<'PYCODE'
-          from pathlib import Path
-          p = Path("app/build.gradle.kts")
-          s = p.read_text()
-          if "testInstrumentationRunner" not in s:
-              needle = '        versionName = "1.0"'
-              if needle not in s:
-                  raise SystemExit("versionName introuvable")
-              s = s.replace(needle, needle + '\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"', 1)
-          deps = [
-              '    androidTestImplementation("androidx.test:runner:1.6.2")',
-              '    androidTestImplementation("androidx.test:rules:1.6.1")',
-              '    androidTestImplementation("androidx.test.ext:junit:1.2.1")',
-          ]
-          start = s.find("dependencies {")
-          if start < 0:
-              raise SystemExit("Bloc dependencies introuvable")
-          depth = 0
-          end = -1
-          for i in range(start, len(s)):
-              if s[i] == "{": depth += 1
-              elif s[i] == "}":
-                  depth -= 1
-                  if depth == 0:
-                      end = i
-                      break
-          if end < 0:
-              raise SystemExit("Fin du bloc dependencies introuvable")
-          block = s[start:end]
-          for dep in deps:
-              if dep not in s:
-                  block += "\n" + dep
-          s = s[:start] + block + s[end:]
-          if 'implementation(project(":android-pdf-viewer"))' not in s:
-              raise SystemExit("Dépendance android-pdf-viewer absente après restauration")
-          p.write_text(s)
-          PYCODE
-
-      - name: Set up JDK 17
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
+
+      # This action installs Android command-line tools and adds sdkmanager
+      # to PATH. It must run before accepting licenses or installing packages.
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: yes | sdkmanager --licenses >/dev/null || true
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "emulator" \
+            "system-images;android-35;google_apis;x86_64"
+
+      - name: Restore embedded PDF viewer module configuration
+        shell: bash
+        run: |
+          test -f NasPDF-integre-poignees-goutte-test.zip
+          unzip -t NasPDF-integre-poignees-goutte-test.zip
+          unzip -o NasPDF-integre-poignees-goutte-test.zip 'android-pdf-viewer/*' 'settings.gradle.kts' 'app/build.gradle.kts' -d .
+
+      - name: Configure Maven Central mirror
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('settings.gradle.kts')
+          s = p.read_text(encoding='utf-8')
+          mirror = 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }'
+          if mirror not in s:
+              marker = 'repositories {'
+              if marker not in s:
+                  raise SystemExit('Could not find repositories block in settings.gradle.kts')
+              s = s.replace(marker, marker + '\n        ' + mirror, 1)
+              p.write_text(s, encoding='utf-8')
+          PY
+
+      - name: Configure Android instrumentation tests
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('app/build.gradle.kts')
+          s = p.read_text(encoding='utf-8')
+          if 'testInstrumentationRunner' not in s:
+              marker = 'defaultConfig {'
+              if marker not in s:
+                  raise SystemExit('Could not find defaultConfig block in app/build.gradle.kts')
+              s = s.replace(marker, marker + '\n        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"', 1)
+          deps = '''\n    androidTestImplementation("androidx.test:runner:1.6.2")\n    androidTestImplementation("androidx.test:rules:1.6.1")\n    androidTestImplementation("androidx.test.ext:junit:1.2.1")\n    androidTestImplementation("androidx.test:core:1.6.1")\n'''
+          if 'androidx.test:runner' not in s:
+              marker = 'dependencies {'
+              if marker not in s:
+                  raise SystemExit('Could not find dependencies block in app/build.gradle.kts')
+              s = s.replace(marker, marker + deps, 1)
+          p.write_text(s, encoding='utf-8')
+          PY
 
       - name: Set up Gradle 8.13
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.13"
+          gradle-version: '8.13'
 
-      - name: Install Android SDK 36
-        run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --no-daemon
 
-      - name: Compile the complete application and assemble the debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm
-
-      - name: Run all PDFBox native eraser instrumented tests
+      - name: Run all instrumented tests on API 35
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -no-audio -no-boot-anim -camera-back none
           disable-animations: true
-          script: >-
-            gradle :app:connectedDebugAndroidTest
-            -Pandroid.testInstrumentationRunnerArguments.class=com.example.pdfapp.PdfBoxRealCorpusInstrumentedTest,com.example.pdfapp.PdfBoxImageDoOccurrenceInstrumentedTest,com.example.pdfapp.PdfBoxImageOccurrenceScopeResolverInstrumentedTest,com.example.pdfapp.PdfBoxNestedFormInstrumentedTest,com.example.pdfapp.PdfBoxPathGeometryCaptureInstrumentedTest,com.example.pdfapp.PdfBoxPageStrokeEraseTransactionInstrumentedTest,com.example.pdfapp.PdfNativeStrokeEraseEngineInstrumentedTest,com.example.pdfapp.PdfBoxTextShowSourceMappingInstrumentedTest,com.example.pdfapp.PdfBoxNativeTextEraseEngineInstrumentedTest,com.example.pdfapp.erase.PdfBoxNativeImageEraseEngineInstrumentedTest,com.example.pdfapp.erase.PdfBoxInlineImageEraseInstrumentedTest,com.example.pdfapp.erase.PdfImageEraseDoOperatorRewriterInstrumentedTest
-            --no-daemon --stacktrace
+          script: gradle :app:connectedDebugAndroidTest --no-daemon
 
-      - name: Upload debug APK and complete test reports
+      - name: Upload debug APK and test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: naspdfpro-native-eraser-validation
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/reports/androidTests/connected/
-            app/build/outputs/androidTest-results/connected/
+          name: naspdfpro-native-eraser-validation-results
           if-no-files-found: warn
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/build/reports/androidTests/connected/**
+            app/build/outputs/androidTest-results/connected/**
