@@ -92,8 +92,8 @@ class PdfBoxFormGraphicsStateInstrumentedTest {
             val text = PDFTextStripper().getText(document)
             val textOccurrences = Regex("INNER NESTED FORM TEXT").findAll(text).count()
             assertEquals(
-                "Three appended outer-Form invocations should add three nested text occurrences",
-                5,
+                "The corpus has one original nested text occurrence; three appended calls make four",
+                4,
                 textOccurrences
             )
 
@@ -113,14 +113,16 @@ class PdfBoxFormGraphicsStateInstrumentedTest {
                 it.kind == PdfFormTextTraversalAudit.ScopeKind.FORM && it.depth == 2
             }
             assertEquals(
-                "Two original visits plus three appended visits should reach the nested Form",
-                5,
+                "One original visit plus three appended visits should reach the nested Form",
+                4,
                 innerVisits.size
             )
 
-            val baselineBeforeQ = innerVisits[2].effectiveMatrix
-            val transformedInsideQ = innerVisits[3].effectiveMatrix
-            val baselineAfterQ = innerVisits[4].effectiveMatrix
+            // Visit order: original corpus invocation, appended baseline,
+            // transformed invocation inside q/Q, then baseline after Q.
+            val baselineBeforeQ = innerVisits[1].effectiveMatrix
+            val transformedInsideQ = innerVisits[2].effectiveMatrix
+            val baselineAfterQ = innerVisits[3].effectiveMatrix
 
             fun assertMatrixClose(
                 expected: PdfFormTextTraversalAudit.Matrix,
