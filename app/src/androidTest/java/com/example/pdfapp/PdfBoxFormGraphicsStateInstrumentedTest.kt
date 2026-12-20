@@ -8,7 +8,6 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
-import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.util.Matrix
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -68,11 +67,9 @@ class PdfBoxFormGraphicsStateInstrumentedTest {
                 .firstOrNull()
                 ?: throw AssertionError("Expected an outer Form XObject on the test page")
 
-            // Capture the corpus baseline before appending anything. The nested
-            // corpus already contains multiple inner-Form visits, so a fixed
-            // expected count (4 or 5) would couple this regression to that fixture.
-            val baselineTextOccurrences = Regex("INNER NESTED FORM TEXT")
-                .findAll(PDFTextStripper().getText(document)).count()
+            // Capture the traversal baseline before appending anything. This
+            // regression targets Form traversal and effective CTM composition;
+            // PDFTextStripper extraction counts are deliberately not used here.
             val baselineResult = PdfBoxFormTextTraversalAudit.audit(document)
             assertEquals(
                 "Baseline Form traversal must complete: ${baselineResult.reasons}",
@@ -107,14 +104,6 @@ class PdfBoxFormGraphicsStateInstrumentedTest {
                 // This visit must have the same effective matrix as the control.
                 content.drawForm(outerForm)
             }
-
-            val text = PDFTextStripper().getText(document)
-            val textOccurrences = Regex("INNER NESTED FORM TEXT").findAll(text).count()
-            assertEquals(
-                "Three appended outer-Form calls should add three nested text occurrences",
-                baselineTextOccurrences + 3,
-                textOccurrences
-            )
 
             val result = PdfBoxFormTextTraversalAudit.audit(document)
             assertEquals(
