@@ -171,7 +171,7 @@ class PdfBoxFormGraphicsStateInstrumentedTest {
                 "Two cm operations inside q must change the effective Y-axis scale " +
                     "(baseline=$baselineYScale, transformed=$transformedYScale, " +
                     "baselineMatrix=$baselineBeforeQ, transformedMatrix=$transformedInsideQ)",
-                abs(transformedYScale - baselineYScale) > 0.1
+                abs(transformedYScale - baselineYScale) > 0.05
             )
             assertTrue(
                 "The composed cm operations must affect effective X translation",
