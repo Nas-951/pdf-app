@@ -16,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Regression test for PAGE -> Form -> nested Form traversal.
@@ -157,9 +158,20 @@ class PdfBoxFormGraphicsStateInstrumentedTest {
                 "Two cm operations inside q must produce a distinct effective X scale",
                 abs(transformedInsideQ.a - baselineBeforeQ.a) > 0.1
             )
+            // Do not compare only matrix.d: a nested Form may rotate or skew
+            // its local axes, making d zero (or unchanged) even when the caller
+            // CTM's Y scale was correctly composed. The transformed Y basis is
+            // the vector (c, d), so compare its Euclidean length instead.
+            fun yBasisScale(matrix: PdfFormTextTraversalAudit.Matrix): Double =
+                sqrt(matrix.c * matrix.c + matrix.d * matrix.d)
+
+            val baselineYScale = yBasisScale(baselineBeforeQ)
+            val transformedYScale = yBasisScale(transformedInsideQ)
             assertTrue(
-                "Two cm operations inside q must produce a distinct effective Y scale",
-                abs(transformedInsideQ.d - baselineBeforeQ.d) > 0.1
+                "Two cm operations inside q must change the effective Y-axis scale " +
+                    "(baseline=$baselineYScale, transformed=$transformedYScale, " +
+                    "baselineMatrix=$baselineBeforeQ, transformedMatrix=$transformedInsideQ)",
+                abs(transformedYScale - baselineYScale) > 0.1
             )
             assertTrue(
                 "The composed cm operations must affect effective X translation",
