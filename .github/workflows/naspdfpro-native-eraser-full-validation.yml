@@ -68,6 +68,22 @@ jobs:
             "emulator" \
             "system-images;android-35;google_apis;x86_64"
 
+      # GitHub-hosted Ubuntu runners need KVM permissions for a reliable,
+      # hardware-accelerated x86_64 Android emulator boot.
+      - name: Enable KVM for Android emulator
+        shell: bash
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "KVM device /dev/kvm is not available on this runner."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo chmod 666 /dev/kvm
+          ls -l /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+
       - name: Restore embedded PDF viewer module configuration
         shell: bash
         run: |
@@ -127,7 +143,11 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          emulator-options: -no-window -no-audio -no-boot-anim -camera-back none
+          # Allow a slow cold boot on hosted runners; 900 seconds = 15 minutes.
+          emulator-boot-timeout: 900
+          # Use KVM (enabled above) and a software-rendered headless display.
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -accel on
+          disable-linux-hw-accel: false
           disable-animations: true
           script: gradle :app:connectedDebugAndroidTest --no-daemon
 
