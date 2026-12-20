@@ -40,10 +40,15 @@ jobs:
       # to PATH. It must run before accepting licenses or installing packages.
       - name: Set up Android SDK command-line tools
         uses: android-actions/setup-android@v3
+        with:
+          # Avoid the obsolete "tools" package requested by the action default.
+          packages: "platform-tools"
 
       - name: Accept Android SDK licenses
         shell: bash
-        run: yes | sdkmanager --licenses >/dev/null || true
+        run: |
+          set -o pipefail
+          yes | sdkmanager --licenses >/dev/null
 
       - name: Install Android SDK packages
         shell: bash
