@@ -47,8 +47,16 @@ jobs:
       - name: Accept Android SDK licenses
         shell: bash
         run: |
-          set -o pipefail
+          # sdkmanager can finish successfully before `yes` receives SIGPIPE.
+          # Do not let the producer's Broken pipe hide sdkmanager's real status.
+          set +o pipefail
           yes | sdkmanager --licenses >/dev/null
+          sdkmanager_status=${PIPESTATUS[1]}
+          if [ "$sdkmanager_status" -ne 0 ]; then
+            echo "sdkmanager --licenses failed with exit code $sdkmanager_status"
+            exit "$sdkmanager_status"
+          fi
+          echo "Android SDK licenses accepted."
 
       - name: Install Android SDK packages
         shell: bash
