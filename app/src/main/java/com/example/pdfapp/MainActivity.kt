@@ -3,10 +3,10 @@ package com.example.pdfapp
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
-import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Matrix
@@ -16,7 +16,6 @@ import android.provider.Settings
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
-import android.util.Log
 import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -25,6 +24,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -151,6 +151,48 @@ import java.util.Date
 import java.util.Locale
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 
+
+/** Résultat de création : conserve aussi les droits réellement accordés par le fournisseur. */
+data class CreatedPdfDocument(val uri: Uri, val grantedFlags: Int)
+
+class PersistablePdfCreateDocument(private val mimeType: String) : ActivityResultContract<String, CreatedPdfDocument?>() {
+    override fun createIntent(context: Context, input: String): Intent {
+        return Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, input)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): CreatedPdfDocument? {
+        if (resultCode != Activity.RESULT_OK || intent?.data == null) return null
+        return CreatedPdfDocument(intent.data!!, intent.flags)
+    }
+}
+
+/** Persiste uniquement les droits de lecture/écriture effectivement retournés par Android. */
+private fun persistCreatedPdfAccess(context: Context, result: CreatedPdfDocument): Boolean {
+    val flags = result.grantedFlags
+    val readWriteFlags = flags and (
+        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    )
+    if (flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION == 0) return false
+    if (readWriteFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) return false
+    return try {
+        context.contentResolver.takePersistableUriPermission(result.uri, readWriteFlags)
+        context.contentResolver.persistedUriPermissions.any { permission ->
+            permission.uri == result.uri && permission.isReadPermission
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -247,47 +289,27 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
         }
     }
 
-    // Conserve l'accès aux PDF créés afin que les URI content:// restent
-    // accessibles après fermeture complète et redémarrage de l'application.
-    val persistCreatedPdfPermission: (Uri) -> Boolean = { uri ->
-        try {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
-            true
-        } catch (e: Exception) {
-            Log.w("NasPdfPRO", "Impossible de conserver les autorisations du PDF créé : $uri", e)
-            false
-        }
-    }
-
     var pendingPreparedHighlight by remember { mutableStateOf<File?>(null) }
     var pendingHighlightCount by remember { mutableIntStateOf(0) }
     val createHighlightedPdfLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/pdf")
-    ) { destinationUri ->
+        PersistablePdfCreateDocument("application/pdf")
+    ) { createdDocument ->
+        val destinationUri = createdDocument?.uri
+        val canKeepAccess = createdDocument?.let { persistCreatedPdfAccess(context, it) } == true
         val preparedFile = pendingPreparedHighlight
         val annotationCount = pendingHighlightCount
         pendingPreparedHighlight = null
         pendingHighlightCount = 0
 
         if (destinationUri != null && preparedFile != null) {
-            val permissionSaved = persistCreatedPdfPermission(destinationUri)
-            if (!permissionSaved) {
-                Toast.makeText(
-                    context,
-                    "PDF enregistré, mais l'accès après redémarrage n'a pas pu être garanti.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
             viewModel.copyPreparedHighlight(
                 preparedFile,
                 annotationCount,
-                destinationUri
+                destinationUri,
+                recordRecentAfterSave = canKeepAccess
             ) { success, message ->
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                val accessMessage = if (success && !canKeepAccess) " Le fichier est enregistré et ouvert, mais Android n'a pas accordé l'accès persistant : il ne sera pas conservé dans les récents et devra être rouvert depuis son emplacement après redémarrage." else ""
+                Toast.makeText(context, message + accessMessage, Toast.LENGTH_LONG).show()
             }
         } else {
             preparedFile?.delete()
@@ -297,29 +319,51 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
     var pendingPreparedInk by remember { mutableStateOf<File?>(null) }
     var pendingInkCount by remember { mutableIntStateOf(0) }
     val createInkPdfLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/pdf")
-    ) { destinationUri ->
+        PersistablePdfCreateDocument("application/pdf")
+    ) { createdDocument ->
+        val destinationUri = createdDocument?.uri
+        val canKeepAccess = createdDocument?.let { persistCreatedPdfAccess(context, it) } == true
         val preparedFile = pendingPreparedInk
         val annotationCount = pendingInkCount
         if (destinationUri != null && preparedFile != null) {
-            val permissionSaved = persistCreatedPdfPermission(destinationUri)
-            if (!permissionSaved) {
-                Toast.makeText(
-                    context,
-                    "PDF enregistré, mais l'accès après redémarrage n'a pas pu être garanti.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-            viewModel.copyPreparedInkDrawing(preparedFile, annotationCount, destinationUri) { success, message ->
+            viewModel.copyPreparedInkDrawing(preparedFile, annotationCount, destinationUri, recordRecentAfterSave = canKeepAccess) { success, message ->
                 if (success && pendingPreparedInk == preparedFile) {
                     pendingPreparedInk = null
                     pendingInkCount = 0
                 }
-                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                val accessMessage = if (success && !canKeepAccess) " Le fichier est enregistré et ouvert, mais Android n'a pas accordé l'accès persistant : il ne sera pas conservé dans les récents et devra être rouvert depuis son emplacement après redémarrage." else ""
+                Toast.makeText(context, message + accessMessage, Toast.LENGTH_LONG).show()
             }
         }
         // Si l'utilisateur annule le sélecteur Android, on conserve le PDF préparé.
         // Les traits restent aussi dans le lecteur : il peut relancer l'enregistrement.
+    }
+
+    var pendingPreparedTextErase by remember { mutableStateOf<File?>(null) }
+    var pendingTextEraseSourceUri by remember { mutableStateOf<String?>(null) }
+    var pendingTextEraseRestorePage by remember { mutableIntStateOf(0) }
+    val createTextErasePdfLauncher = rememberLauncherForActivityResult(
+        PersistablePdfCreateDocument("application/pdf")
+    ) { createdDocument ->
+        val destinationUri = createdDocument?.uri
+        val canKeepAccess = createdDocument?.let { persistCreatedPdfAccess(context, it) } == true
+        val preparedFile = pendingPreparedTextErase
+        val sourceUriString = pendingTextEraseSourceUri.orEmpty()
+        val restorePage = pendingTextEraseRestorePage
+        pendingPreparedTextErase = null
+        pendingTextEraseSourceUri = null
+        if (destinationUri != null && preparedFile != null) {
+            viewModel.copyPreparedTextErase(preparedFile, destinationUri, sourceUriString) { success, message ->
+                val accessMessage = if (success && !canKeepAccess) " Le fichier est enregistré et ouvert, mais Android n'a pas accordé l'accès persistant : il ne sera pas conservé dans les récents et devra être rouvert depuis son emplacement après redémarrage." else ""
+                Toast.makeText(context, message + accessMessage, Toast.LENGTH_LONG).show()
+                if (success && state.currentUri == sourceUriString) {
+                    viewModel.loadPdf(destinationUri, restorePage, recordRecent = canKeepAccess)
+                }
+                preparedFile.delete()
+            }
+        } else {
+            preparedFile?.delete()
+        }
     }
 
     if (state.currentUri == null) {
@@ -385,6 +429,23 @@ fun AppRoot(viewModel: PdfViewModel = viewModel()) {
                         pendingInkCount = annotationCount
                         val baseName = (state.fileName ?: "document.pdf").substringBeforeLast(".")
                         createInkPdfLauncher.launch("${baseName}_dessin.pdf")
+                    }
+                }
+            },
+            onApplyTextErasePaths = { paths, selectionRects ->
+                val sourceUriForErase = state.currentUri.orEmpty()
+                val restorePageAfterErase = state.currentPage
+                viewModel.prepareTextErasePathsCopy(paths, selectionRects) { preparedFile, removedCount, error ->
+                    if (preparedFile == null) {
+                        Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                    } else {
+                        pendingPreparedTextErase?.takeIf { it != preparedFile }?.delete()
+                        pendingPreparedTextErase = preparedFile
+                        pendingTextEraseSourceUri = sourceUriForErase
+                        pendingTextEraseRestorePage = restorePageAfterErase
+                        val baseName = (state.fileName ?: "document.pdf").substringBeforeLast(".")
+                        createTextErasePdfLauncher.launch("${baseName}_texte_corrige.pdf")
+                        Toast.makeText(context, "$removedCount caractère(s) supprimé(s) dans la copie préparée.", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -572,8 +633,7 @@ fun HomeScreen(
                         explorerState.entries.filter { it.isFile && it.extension.equals("pdf", ignoreCase = true) }
                     } else {
                         allPdfs.filter {
-                            it.isFile && it.canRead() &&
-                                it.name.contains(explorerSearchQuery.trim(), ignoreCase = true)
+                            it.name.contains(explorerSearchQuery.trim(), ignoreCase = true)
                         }
                     }
                     val displayedEntries = if (explorerSearchQuery.isBlank()) explorerState.entries else visiblePdfs
@@ -794,7 +854,7 @@ fun TabFichiers(
     onGoToFavoris: () -> Unit
 ) {
     var selectedAllPdfPaths by rememberSaveable { mutableStateOf(setOf<String>()) }
-    val visibleAllPdfs = allPdfs.filter { it.exists() && it.canRead() }
+    val visibleAllPdfs = allPdfs
     val orderedRecents = recents.sortedByDescending { it.lastOpened }
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 140.dp),
@@ -1042,7 +1102,8 @@ fun PdfViewerScreen(
     onClearSearch: () -> Unit,
     onExtractText: ((String) -> Unit) -> Unit,
     onHighlightSelected: (String, Map<Int, List<RectF>>) -> Unit,
-    onSaveDrawing: (List<NormalizedInkStroke>) -> Unit
+    onSaveDrawing: (List<NormalizedInkStroke>) -> Unit,
+    onApplyTextErasePaths: (List<PdfTextEraserGeometry.ErasePath>, List<PdfTextEraserGeometry.EraseRect>) -> Unit
 ) {
     var isNightMode by rememberSaveable { mutableStateOf(false) }
     var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
@@ -1065,6 +1126,15 @@ fun PdfViewerScreen(
     // Réglages de gomme conservés même lorsque le panneau d'édition est fermé.
     var eraserMode by rememberSaveable { mutableStateOf("PARTIAL") }
     var eraserSizeDp by rememberSaveable { mutableStateOf(18f) }
+    var isTextEraserSelected by rememberSaveable { mutableStateOf(false) }
+    var textEraserSizeDp by rememberSaveable { mutableStateOf(18f) }
+    var pendingTextErasePaths by remember { mutableStateOf<List<PdfTextEraserGeometry.ErasePath>>(emptyList()) }
+    val collectTextErasePath: (Int, List<PdfTextEraserGeometry.NormalizedPoint>, Float, Float) -> Unit =
+        { page, path, radiusX, radiusY ->
+            pendingTextErasePaths = pendingTextErasePaths + PdfTextEraserGeometry.ErasePath(
+                page, path, radiusX, radiusY
+            )
+        }
     var airbrushSizeDp by rememberSaveable { mutableStateOf(24f) }
     var airbrushIntensity by rememberSaveable { mutableStateOf(0.55f) }
     val drawingPalette = listOf(
@@ -1074,18 +1144,64 @@ fun PdfViewerScreen(
     var selectedText by remember { mutableStateOf("") }
     var selectedTextRects by remember { mutableStateOf<Map<Int, List<RectF>>>(emptyMap()) }
     var showSelectionDialog by remember { mutableStateOf(false) }
+    var showErasePagePicker by remember { mutableStateOf(false) }
+    var erasePageNumbers by rememberSaveable { mutableStateOf("") }
     val isCurrentBookmarked = state.currentPage in bookmarks
     var pdfView by remember { mutableStateOf<PDFView?>(null) }
     var controlsVisible by rememberSaveable { mutableStateOf(true) }
     var showExitDrawingDialog by rememberSaveable { mutableStateOf(false) }
     var exitDialogDestination by rememberSaveable { mutableStateOf("HOME") }
     var controlsActivity by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
     fun revealReaderControls() {
         controlsVisible = true
         controlsActivity++
     }
 
-    val context = LocalContext.current
+
+    // Les rectangles natifs de PDFium sont conservés tels quels (origine bas-gauche).
+    // Le moteur les convertit dans le repère normalisé des glyphes (origine haut-gauche).
+    fun selectedTextEraseRects(): List<PdfTextEraserGeometry.EraseRect> {
+        val reader = pdfView ?: return emptyList()
+        return selectedTextRects.flatMap { (pageIndex, rects) ->
+            val pageSize = reader.getPageSize(pageIndex)
+            if (pageSize.width <= 0f || pageSize.height <= 0f) return@flatMap emptyList()
+            rects.mapNotNull { rect ->
+                val left = minOf(rect.left, rect.right)
+                val right = maxOf(rect.left, rect.right)
+                val bottom = minOf(rect.top, rect.bottom)
+                val top = maxOf(rect.top, rect.bottom)
+                if (!left.isFinite() || !right.isFinite() || !top.isFinite() || !bottom.isFinite() ||
+                    right <= left || top <= bottom) return@mapNotNull null
+                PdfTextEraserGeometry.EraseRect(pageIndex, left, bottom, right, top)
+            }
+        }
+    }
+
+    fun fullPageErasePaths(pageIndexes: List<Int>): List<PdfTextEraserGeometry.ErasePath> =
+        pageIndexes.distinct().filter { it in 0 until state.totalPages }.map { pageIndex ->
+            PdfTextEraserGeometry.ErasePath(
+                pageIndex,
+                listOf(PdfTextEraserGeometry.NormalizedPoint(0.5f, 0.5f)),
+                0.5f,
+                0.5f
+            )
+        }
+
+    fun submitTextErase(
+        paths: List<PdfTextEraserGeometry.ErasePath>,
+        selectionRects: List<PdfTextEraserGeometry.EraseRect> = emptyList()
+    ) {
+        if (paths.isEmpty() && selectionRects.isEmpty()) {
+            Toast.makeText(context, "Aucune zone de texte exploitable n'a été trouvée.", Toast.LENGTH_LONG).show()
+            return
+        }
+        showSelectionDialog = false
+        showErasePagePicker = false
+        pdfView?.clearTextSelection()
+        onApplyTextErasePaths(paths, selectionRects)
+    }
+
     val view = LocalView.current
     val window = (view.context as Activity).window
 
@@ -1106,8 +1222,8 @@ fun PdfViewerScreen(
         }
     }
 
-    LaunchedEffect(controlsVisible, controlsActivity, showMenu, showAnnotationMenu, showBookmarksDialog, showSearchDialog, showTocDialog, showCustomColorDialog, showSelectionDialog) {
-        val hasOpenPanel = showMenu || showAnnotationMenu || showBookmarksDialog || showSearchDialog || showTocDialog || showCustomColorDialog || showSelectionDialog
+    LaunchedEffect(controlsVisible, controlsActivity, showMenu, showAnnotationMenu, showBookmarksDialog, showSearchDialog, showTocDialog, showCustomColorDialog, showSelectionDialog, showErasePagePicker) {
+        val hasOpenPanel = showMenu || showAnnotationMenu || showBookmarksDialog || showSearchDialog || showTocDialog || showCustomColorDialog || showSelectionDialog || showErasePagePicker
         if (controlsVisible && !hasOpenPanel) {
             delay(4500)
             controlsVisible = false
@@ -1209,8 +1325,13 @@ fun PdfViewerScreen(
                 currentPage = state.currentPage,
                 isNightMode = isNightMode,
                 isDrawingMode = isDrawingMode,
+                selectedEditorCategory = selectedEditorCategory,
                 drawingColor = selectedDrawingColor,
                 isPipetteMode = isPipetteMode,
+                onTextErasePath = collectTextErasePath,
+                pendingTextErasePaths = pendingTextErasePaths,
+                textEraserSizeDp = textEraserSizeDp,
+                isTextEraserEnabled = isTextEraserSelected,
                 onColorPicked = { color ->
                     selectedDrawingColor = color
                     isPipetteMode = false
@@ -1463,7 +1584,7 @@ fun PdfViewerScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     categoryRow.forEach { category ->
-                                        val enabled = category == "Dessin"
+                                        val enabled = category == "Dessin" || category == "Texte"
                                         androidx.compose.material3.FilterChip(
                                             modifier = Modifier.weight(1f),
                                             selected = false,
@@ -1472,10 +1593,19 @@ fun PdfViewerScreen(
                                                     selectedEditorCategory = category
                                                     showEditorTools = true
                                                     isEraserSelected = false
-                                                    isDrawingMode = true
+                                                    isTextEraserSelected = category == "Texte"
+                                                    isDrawingMode = category == "Dessin"
                                                     (pdfView as? DrawingPDFView)?.apply {
-                                                        setDrawingEnabled(true)
+                                                        // Un seul mode tactile à la fois : dessin OU sélection native.
+                                                        setDrawingEnabled(category == "Dessin")
+                                                        if (category == "Texte") {
+                                                            enableTextSelection(true)
+                                                            setSwipeEnabled(true)
+                                                        }
                                                         setDrawingEraserMode("NONE")
+                                                        // La gomme texte utilise la sélection native PDFium, jamais un geste au doigt.
+                                                        setTextEraserEnabled(false, null)
+                                                        setTextEraserSizeDp(textEraserSizeDp)
                                                         setDrawingColor(selectedDrawingColor)
                                                         setDrawingToolType(selectedDrawingTool)
                                                         setDrawingStrokeWidthDp(drawingStrokeWidthDp)
@@ -1505,6 +1635,20 @@ fun PdfViewerScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+
+                    if (showEditorTools && selectedEditorCategory == "Texte") {
+                        Text("Gomme du texte original", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "La gomme texte fonctionne par sélection native : fais un appui long sur le texte, ajuste les deux poignées rondes, puis touche « Action » dans la petite barre de sélection.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "La fenêtre Action permettra d'effacer la sélection, la page entière, tout le PDF ou les pages de ton choix. Aucun tracé au doigt n'est utilisé pour sélectionner le texte.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
 
                     if (showEditorTools && selectedEditorCategory == "Dessin" && isEraserSelected) {
@@ -1788,13 +1932,39 @@ fun PdfViewerScreen(
     if (showSelectionDialog) {
         AlertDialog(
             onDismissRequest = { showSelectionDialog = false },
-            title = { Text("Texte sélectionné") },
+            title = { Text("Action") },
             text = {
-                Text(
-                    selectedText,
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Sélection : ${selectedText.take(180)}${if (selectedText.length > 180) "…" else ""}")
+                    Text("Que veux-tu effacer ?", fontWeight = FontWeight.SemiBold)
+                    Button(
+                        onClick = { submitTextErase(emptyList(), selectedTextEraseRects()) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Effacer la sélection") }
+                    Button(
+                        onClick = {
+                            val selectedPages = selectedTextRects.keys.toList().ifEmpty { listOf(state.currentPage) }
+                            submitTextErase(fullPageErasePaths(selectedPages))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (selectedTextRects.keys.size > 1) "Effacer les pages de la sélection" else "Effacer cette page entière")
+                    }
+                    Button(
+                        onClick = { submitTextErase(fullPageErasePaths((0 until state.totalPages).toList())) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Effacer tout le PDF") }
+                    Button(
+                        onClick = {
+                            erasePageNumbers = ""
+                            showErasePagePicker = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Choisir une ou plusieurs pages") }
+                }
             },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1812,6 +1982,57 @@ fun PdfViewerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showSelectionDialog = false }) { Text("Annuler") }
+            }
+        )
+    }
+
+    if (showErasePagePicker) {
+        AlertDialog(
+            onDismissRequest = { showErasePagePicker = false },
+            title = { Text("Choisir les pages") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Entre les numéros de pages, séparés par des virgules. Les intervalles sont acceptés : 1, 3-5, 8.")
+                    OutlinedTextField(
+                        value = erasePageNumbers,
+                        onValueChange = { erasePageNumbers = it },
+                        label = { Text("Pages à effacer") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Document : ${state.totalPages} page(s)", style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val parsed = mutableListOf<Int>()
+                    var valid = erasePageNumbers.isNotBlank()
+                    for (part in erasePageNumbers.split(',')) {
+                        val token = part.trim()
+                        if (token.isEmpty()) { valid = false; break }
+                        val range = token.split('-').map { it.trim() }
+                        if (range.size == 1) {
+                            val page = range[0].toIntOrNull()
+                            if (page == null || page !in 1..state.totalPages) { valid = false; break }
+                            parsed += page - 1
+                        } else if (range.size == 2) {
+                            val first = range[0].toIntOrNull()
+                            val last = range[1].toIntOrNull()
+                            if (first == null || last == null || first !in 1..state.totalPages || last !in first..state.totalPages) {
+                                valid = false; break
+                            }
+                            parsed += (first..last).map { it - 1 }
+                        } else { valid = false; break }
+                    }
+                    if (valid && parsed.isNotEmpty()) {
+                        submitTextErase(fullPageErasePaths(parsed))
+                    } else {
+                        Toast.makeText(context, "Numéros invalides. Utilise par exemple 1, 3-5, 8.", Toast.LENGTH_LONG).show()
+                    }
+                }) { Text("Effacer les pages") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showErasePagePicker = false }) { Text("Retour") }
             }
         )
     }
@@ -1916,8 +2137,13 @@ fun PdfAndroidView(
     currentPage: Int,
     isNightMode: Boolean,
     isDrawingMode: Boolean,
+    selectedEditorCategory: String,
     drawingColor: Int,
     isPipetteMode: Boolean,
+    isTextEraserEnabled: Boolean,
+    pendingTextErasePaths: List<PdfTextEraserGeometry.ErasePath>,
+    textEraserSizeDp: Float,
+    onTextErasePath: (Int, List<PdfTextEraserGeometry.NormalizedPoint>, Float, Float) -> Unit,
     onColorPicked: (Int) -> Unit,
     searchResults: List<SearchResult>,
     onPageChanged: (Int) -> Unit,
@@ -1928,6 +2154,7 @@ fun PdfAndroidView(
     val latestSearchResults by rememberUpdatedState(searchResults)
     val latestOnTextSelected by rememberUpdatedState(onTextSelected)
     val latestOnColorPicked by rememberUpdatedState(onColorPicked)
+    val latestOnTextErasePath by rememberUpdatedState(onTextErasePath)
     val context = LocalContext.current
     val pageCoordinateMapper = remember(uri) { PdfPageCoordinateMapper() }
     // PDFium restitue directement les apparences des annotations PDF natives.
@@ -2008,7 +2235,8 @@ fun PdfAndroidView(
                     // Sélection du texte par appui long, avec poignées ajustables.
                     .enableTextSelection(true)
                     .selectionPopupEnabled(true)
-                    .selectionPopupText("Actions")
+                    .selectionPopupText("Action")
+                    .selectionHighlightColor(Color.argb(75, 255, 190, 40))
                     .onSelectionAction { selectedText ->
                         if (selectedText.isNotBlank()) {
                             // Capture the exact PDFium geometry while the selection is still active.
@@ -2021,8 +2249,15 @@ fun PdfAndroidView(
                     .load()
                 setRotatedPageIndices(rotatedPageIndices)
                 setDrawingColor(drawingColor)
-                setDrawingEnabled(isDrawingMode)
+                setDrawingEnabled(isDrawingMode && selectedEditorCategory == "Dessin")
+                if (selectedEditorCategory == "Texte") {
+                    enableTextSelection(true)
+                    setSwipeEnabled(true)
+                }
                 setPipetteEnabled(isPipetteMode) { color -> latestOnColorPicked(color) }
+                setTextEraserEnabled(false, null)
+                setTextEraserSizeDp(textEraserSizeDp)
+                setTextErasePreviewPaths(pendingTextErasePaths)
                 onViewCreated(this)
                 setNightMode(isNightMode)
             }
@@ -2032,8 +2267,15 @@ fun PdfAndroidView(
             (view as? DrawingPDFView)?.apply {
                 setRotatedPageIndices(rotatedPageIndices)
                 setDrawingColor(drawingColor)
-                setDrawingEnabled(isDrawingMode)
+                setDrawingEnabled(isDrawingMode && selectedEditorCategory == "Dessin")
+                if (selectedEditorCategory == "Texte") {
+                    enableTextSelection(true)
+                    setSwipeEnabled(true)
+                }
                 setPipetteEnabled(isPipetteMode) { color -> latestOnColorPicked(color) }
+                setTextEraserEnabled(false, null)
+                setTextEraserSizeDp(textEraserSizeDp)
+                setTextErasePreviewPaths(pendingTextErasePaths)
             }
             view.invalidate()
             if (view.currentPage != currentPage) {
